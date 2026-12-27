@@ -54,16 +54,6 @@ export function getFlagForCountry(code: string): string {
   return COUNTRY_OPTIONS.find((c) => c.code === code)?.flag ?? '🌍';
 }
 
-const BENCHMARK_SEED: LeaderboardEntry[] = [
-  { id: 'seed-1', name: 'Capt. Vikram', country: 'IN', scenarioId: 'nag-bom-route', scenarioLabel: 'NAG → BOM', score: 948, grade: 'S+', touchdownFpm: 84, handling: 'realistic', timestamp: 1766700000000, isUser: false },
-  { id: 'seed-2', name: 'SkyFox', country: 'US', scenarioId: 'pyg-20', scenarioLabel: 'PYG 20', score: 932, grade: 'S', touchdownFpm: 96, handling: 'arcade', timestamp: 1766701000000, isUser: false },
-  { id: 'seed-3', name: 'ElenaAir', country: 'UK', scenarioId: 'bom-27', scenarioLabel: 'BOM 27', score: 904, grade: 'S', touchdownFpm: 112, handling: 'realistic', timestamp: 1766702000000, isUser: false },
-  { id: 'seed-4', name: 'AaravJet', country: 'IN', scenarioId: 'pyg-20', scenarioLabel: 'PYG 20', score: 876, grade: 'S', touchdownFpm: 138, handling: 'arcade', timestamp: 1766703000000, isUser: false },
-  { id: 'seed-5', name: 'Haruto_737', country: 'JP', scenarioId: 'atq-34', scenarioLabel: 'ATQ 34', score: 855, grade: 'A', touchdownFpm: 146, handling: 'realistic', timestamp: 1766704000000, isUser: false },
-  { id: 'seed-6', name: 'DesertWing', country: 'AE', scenarioId: 'isb-28r', scenarioLabel: 'ISB 28R', score: 842, grade: 'A', touchdownFpm: 118, handling: 'arcade', timestamp: 1766705000000, isUser: false },
-  { id: 'seed-7', name: 'RiyaFlies', country: 'IN', scenarioId: 'nag-bom-route', scenarioLabel: 'NAG → BOM', score: 818, grade: 'A', touchdownFpm: 158, handling: 'arcade', timestamp: 1766706000000, isUser: false },
-];
-
 function safeRead<T>(key: string): T | null {
   try {
     const raw = window.localStorage.getItem(key);
@@ -139,11 +129,15 @@ export function savePreferences(prefs: SavedPreferences): void {
 
 export function loadLeaderboard(): LeaderboardEntry[] {
   const saved = safeRead<LeaderboardEntry[]>(KEY_LEADERBOARD);
-  if (!saved || !Array.isArray(saved) || saved.length === 0) {
-    safeWrite(KEY_LEADERBOARD, BENCHMARK_SEED);
-    return [...BENCHMARK_SEED];
+  if (!saved || !Array.isArray(saved)) {
+    return [];
   }
-  return saved.sort((a, b) => b.score - a.score || a.touchdownFpm - b.touchdownFpm);
+  // Automatically purge any previously seeded dummy entries so only real player scores remain
+  const realEntries = saved.filter((e) => e.isUser && !e.id.startsWith('seed-'));
+  if (realEntries.length !== saved.length) {
+    safeWrite(KEY_LEADERBOARD, realEntries);
+  }
+  return realEntries.sort((a, b) => b.score - a.score || a.touchdownFpm - b.touchdownFpm);
 }
 
 export function recordFlightResult(
@@ -204,6 +198,6 @@ export function recordFlightResult(
 }
 
 export function clearUserLeaderboard(): LeaderboardEntry[] {
-  safeWrite(KEY_LEADERBOARD, BENCHMARK_SEED);
-  return [...BENCHMARK_SEED];
+  safeWrite(KEY_LEADERBOARD, []);
+  return [];
 }
