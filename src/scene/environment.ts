@@ -115,17 +115,33 @@ export class EnvironmentBuilder {
     this.groundMesh = ground;
     this.group.add(ground);
 
-    // Arabian Sea shimmer on Mumbai approach / arrival coast!
+    // Arabian Sea shoreline on Mumbai coastal approach / arrival (NEVER overlaps runway!)
     if (sc.id === 'bom-27' || sc.id === 'nag-bom-route') {
       const seaMat = new THREE.MeshStandardMaterial({
         color: sc.id === 'bom-27' ? 0x0b1f3b : 0x164a70,
-        roughness: 0.25,
-        metalness: 0.62,
+        roughness: 0.28,
+        metalness: 0.58,
       });
-      const sea = new THREE.Mesh(new THREE.PlaneGeometry(18000, sc.id === 'nag-bom-route' ? 8500 : 9000), seaMat);
-      sea.rotation.x = -Math.PI / 2;
-      sea.position.set(sc.id === 'nag-bom-route' ? -3200 : 0, 0.02, sc.id === 'nag-bom-route' ? -5200 : 4680);
-      this.group.add(sea);
+      if (sc.id === 'nag-bom-route') {
+        // Place Arabian Sea cleanly BEYOND the far end of Mumbai runway (z <= -2480) & below land embankment!
+        const sea = new THREE.Mesh(new THREE.PlaneGeometry(22000, 10000), seaMat);
+        sea.rotation.x = -Math.PI / 2;
+        sea.position.set(-1800, -0.09, -7480);
+        this.group.add(sea);
+        // Coastal seawall / sandy embankment strip right past runway overrun
+        const beach = new THREE.Mesh(
+          new THREE.BoxGeometry(22000, 0.35, 160),
+          new THREE.MeshStandardMaterial({ color: 0xb59f76, roughness: 0.95 })
+        );
+        beach.position.set(-1800, -0.22, -2420);
+        this.group.add(beach);
+      } else {
+        // BOM 27 night approach over Arabian Sea (+Z >= 240, safely clear of runway z <= 0!)
+        const sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 9000), seaMat);
+        sea.rotation.x = -Math.PI / 2;
+        sea.position.set(0, -0.08, 4740);
+        this.group.add(sea);
+      }
     }
 
     this.buildRunway(sc);
@@ -292,16 +308,16 @@ export class EnvironmentBuilder {
   }
 
   private buildRunway(sc: Scenario): void {
-    // Graded green runway safety strip
+    // Graded green runway safety strip (sits cleanly above groundMesh y=-0.15 & sea y=-0.09)
     const shoulder = new THREE.Mesh(
-      new THREE.PlaneGeometry(sc.runwayWidthM + 90, sc.runwayLengthM + 260),
+      new THREE.PlaneGeometry(sc.runwayWidthM + 96, sc.runwayLengthM + 260),
       new THREE.MeshStandardMaterial({
         color: sc.timeOfDay === 'night' ? 0x19231a : 0x5d7240,
         roughness: 0.95,
       })
     );
     shoulder.rotation.x = -Math.PI / 2;
-    shoulder.position.set(0, -0.05, -sc.runwayLengthM / 2);
+    shoulder.position.set(0, -0.02, -sc.runwayLengthM / 2);
     shoulder.receiveShadow = true;
     this.group.add(shoulder);
 
@@ -315,7 +331,7 @@ export class EnvironmentBuilder {
     });
     const rwy = new THREE.Mesh(rwyGeo, rwyMat);
     rwy.rotation.x = -Math.PI / 2;
-    rwy.position.set(0, 0.02, -sc.runwayLengthM / 2);
+    rwy.position.set(0, 0.04, -sc.runwayLengthM / 2);
     rwy.receiveShadow = true;
     this.group.add(rwy);
 
@@ -340,7 +356,7 @@ export class EnvironmentBuilder {
       new THREE.MeshStandardMaterial({ color: sc.timeOfDay === 'night' ? 0x20252c : 0x3a3f46, roughness: 0.88 })
     );
     taxi.rotation.x = -Math.PI / 2;
-    taxi.position.set(-sc.runwayWidthM / 2 - 48, 0.01, -sc.runwayLengthM * 0.55);
+    taxi.position.set(-sc.runwayWidthM / 2 - 48, 0.02, -sc.runwayLengthM * 0.55);
     this.group.add(taxi);
   }
 

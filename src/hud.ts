@@ -11,6 +11,13 @@ import {
   ScoreBreakdown,
 } from './types';
 
+import {
+  COUNTRY_OPTIONS,
+  LeaderboardEntry,
+  PilotProfile,
+  getFlagForCountry,
+} from './storage';
+
 export interface HudCallbacks {
   onSelectScenario: (id: string) => void;
   onSetHandling: (mode: HandlingMode) => void;
@@ -32,6 +39,8 @@ export interface HudCallbacks {
   onJoystickMove: (roll: number, pitch: number) => void;
   onToggleAutopilot: () => void;
   onCycleSimSpeed: () => void;
+  onSavePilot: (name: string, country: string) => void;
+  onClearLeaderboard: () => void;
 }
 
 export class GameHUD {
@@ -49,6 +58,12 @@ export class GameHUD {
   private muted = false;
   private simSpeed = 1;
   private lastScore: ScoreBreakdown | null = null;
+  private pilot: PilotProfile | null = null;
+  private leaderboard: LeaderboardEntry[] = [];
+  private lastRank = 0;
+  private lastIsNewBest = false;
+  private menuSubView: 'main' | 'onboarding' | 'leaderboard' = 'main';
+  private boardFilter = 'all';
   private lastTouchdownBanner = '';
   private touchdownBannerTimer = 0;
   private introBannerShownForRun = false;
@@ -109,15 +124,21 @@ export class GameHUD {
     simSpeed?: number;
     score?: ScoreBreakdown | null;
     lastTelemetry?: FlightTelemetry;
+    pilot?: PilotProfile | null;
+    leaderboard?: LeaderboardEntry[];
+    lastRank?: number;
+    lastIsNewBest?: boolean;
   }): void {
     const phaseChanged = opts.phase !== this.phase;
     const scenarioChanged = opts.scenario.id !== this.activeScenario.id;
+    const pilotChanged = opts.pilot !== undefined && opts.pilot?.name !== this.pilot?.name;
     const optsChanged =
       opts.handling !== this.handling ||
       opts.cameraMode !== this.cameraMode ||
       opts.controlSide !== this.controlSide ||
       opts.showTouchHud !== this.showTouchHud ||
-      opts.invertPitch !== this.invertPitch;
+      opts.invertPitch !== this.invertPitch ||
+      pilotChanged;
 
     this.phase = opts.phase;
     this.activeScenario = opts.scenario;
@@ -129,10 +150,24 @@ export class GameHUD {
     this.muted = opts.muted;
     if (opts.simSpeed !== undefined) this.simSpeed = opts.simSpeed;
     if (opts.score !== undefined) this.lastScore = opts.score;
+    if (opts.pilot !== undefined) {
+      this.pilot = opts.pilot;
+      if (!this.pilot && this.phase === 'menu') {
+        this.menuSubView = 'onboarding';
+      } else if (this.pilot && this.menuSubView === 'onboarding') {
+        this.menuSubView = 'main';
+      }
+    }
+    if (opts.leaderboard !== undefined) this.leaderboard = opts.leaderboard;
+    if (opts.lastRank !== undefined) this.lastRank = opts.lastRank;
+    if (opts.lastIsNewBest !== undefined) this.lastIsNewBest = opts.lastIsNewBest;
 
     if (phaseChanged || scenarioChanged || optsChanged) {
       if (opts.phase === 'flying' && phaseChanged && this.phase !== 'paused') {
         this.introBannerShownForRun = false;
+      }
+      if (phaseChanged && opts.phase === 'menu' && this.pilot) {
+        this.menuSubView = 'main';
       }
       this.renderOverlay(opts.lastTelemetry);
     } else {
@@ -152,20 +187,228 @@ export class GameHUD {
     this.elFlapBtns = [];
 
     if (this.phase === 'menu') {
-      this.renderMenu();
+      if (!this.pilot || this.menuSubView === 'onboarding') {
+        this.renderOnboarding();
+      } else if (this.menuSubView === 'leaderboard') {
+        this.renderLeaderboard();
+      } else {
+        this.renderMenu();
+      }
     } else if (this.phase === 'flying') {
       this.renderInFlight();
     } else if (this.phase === 'paused') {
       this.renderInFlight();
       this.appendPauseModal();
     } else if (this.phase === 'landed' || this.phase === 'crashed') {
-      this.renderResultModal(lastTelemetry);
+      if (this.menuSubView === 'leaderboard') {
+        this.renderLeaderboard(lastTelemetry);
+      } else {
+        this.renderResultModal(lastTelemetry);
+      }
+    }
+  }
+
+  private renderOnboarding(): void {
+    const existingName = this.pilot?.name ?? '';
+    let selectedCountry = this.pilot?.country ?? 'IN';
+
+    this.root.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="menu-card" style="max-width:460px;">
+          <div class="brand-row" style="margin-bottom:10px;">
+            <div>
+              <h1 class="brand-title">Welcome to GlideSlope</h1>
+              <div class="brand-sub">Enter your pilot name — saved in your browser memory</div>
+            </div>
+          </div>
+
+          <div class="section-label">Pilot Name / Callsign</div>
+          <input
+            id="pilot-name-input"
+            class="pilot-input"
+            type="text"
+            maxlength="18"
+            placeholder="e.g. Ayush, Capt. Ace..."
+            value="${this.escapeHtml(existingName)}"
+            autocomplete="nickname"
+          />
+
+          <div class="section-label">Country Flag</div>
+          <div class="flag-grid">
+            ${COUNTRY_OPTIONS.map(
+              (c) => `
+              <button type="button" class="flag-pill ${c.code === selectedCountry ? 'active' : ''}" data-country="${c.code}">
+                <span>${c.flag}</span> <span>${c.code}</span>
+              </button>
+            `
+            ).join('')}
+          </div>
+
+          <div id="pilot-error" class="pilot-error"></div>
+
+          <button class="primary-cta" id="btn-save-pilot">${this.pilot ? 'Save Pilot Profile' : 'Enter Cockpit'}</button>
+          ${
+            this.pilot
+              ? `<div class="secondary-row"><button class="secondary-btn" id="btn-cancel-pilot">Cancel</button></div>`
+              : ''
+          }
+          <div class="storage-note">Your name, scores, leaderboard, and control settings are saved privately in your browser's cache (localStorage).</div>
+        </div>
+      </div>
+    `;
+
+    const input = this.root.querySelector('#pilot-name-input') as HTMLInputElement | null;
+    const err = this.root.querySelector('#pilot-error') as HTMLElement | null;
+    setTimeout(() => input?.focus(), 60);
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-country]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        selectedCountry = btn.dataset.country || 'IN';
+        this.root.querySelectorAll('[data-country]').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+      });
+    });
+
+    const submit = () => {
+      const val = (input?.value ?? '').trim();
+      if (val.length < 2) {
+        if (err) err.textContent = 'Please enter at least 2 characters for your pilot name.';
+        input?.focus();
+        return;
+      }
+      this.menuSubView = 'main';
+      this.cb.onSavePilot(val, selectedCountry);
+    };
+
+    this.root.querySelector('#btn-save-pilot')?.addEventListener('click', submit);
+    input?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submit();
+    });
+    this.root.querySelector('#btn-cancel-pilot')?.addEventListener('click', () => {
+      this.menuSubView = 'main';
+      this.renderOverlay();
+    });
+  }
+
+  private renderLeaderboard(lastTelemetry?: FlightTelemetry): void {
+    const filters: Array<{ id: string; label: string }> = [
+      { id: 'all', label: 'All' },
+      { id: 'mine', label: 'My Flights' },
+      ...this.scenarios.map((s) => ({ id: s.id, label: s.runwayLabel })),
+    ];
+
+    const filtered = this.leaderboard.filter((e) => {
+      if (this.boardFilter === 'all') return true;
+      if (this.boardFilter === 'mine') return e.isUser;
+      return e.scenarioId === this.boardFilter;
+    });
+
+    const avg =
+      this.pilot && this.pilot.totalLandings > 0
+        ? Math.round(this.pilot.totalScoreSum / this.pilot.totalLandings)
+        : 0;
+
+    this.root.innerHTML = `
+      <div class="modal-backdrop">
+        <div class="menu-card" style="max-width:620px;">
+          <div class="brand-row" style="margin-bottom:8px;">
+            <div>
+              <h2 style="margin:0;font-size:24px;">🏆 Pilot Leaderboard</h2>
+              <div style="font-size:12px;color:var(--text-muted);margin-top:2px;">Saved in your browser memory · Top ${filtered.length} flights</div>
+            </div>
+            <button class="secondary-btn" style="flex:0;padding:7px 14px;" id="lb-close">Back</button>
+          </div>
+
+          ${
+            this.pilot
+              ? `
+            <div class="pilot-summary-strip">
+              <div><span class="ps-lbl">Pilot</span><b>${getFlagForCountry(this.pilot.country)} ${this.escapeHtml(this.pilot.name)}</b></div>
+              <div><span class="ps-lbl">Best</span><b>${this.pilot.bestScore}</b></div>
+              <div><span class="ps-lbl">Avg</span><b>${avg}</b></div>
+              <div><span class="ps-lbl">Landings</span><b>${this.pilot.totalLandings}/${this.pilot.totalFlights}</b></div>
+              <div><span class="ps-lbl">Butter</span><b>${this.pilot.bestFpm !== null ? `-${this.pilot.bestFpm}` : '—'}</b></div>
+            </div>
+          `
+              : ''
+          }
+
+          <div class="lb-filters">
+            ${filters
+              .map(
+                (f) => `<button class="lb-tab ${this.boardFilter === f.id ? 'active' : ''}" data-lbf="${f.id}">${f.label}</button>`
+              )
+              .join('')}
+          </div>
+
+          <div class="lb-table">
+            ${
+              filtered.length === 0
+                ? `<div class="lb-empty">No flights recorded here yet — land a flight to claim #1!</div>`
+                : filtered
+                    .slice(0, 25)
+                    .map((e, i) => {
+                      const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `#${i + 1}`;
+                      return `
+                        <div class="lb-row ${e.isUser ? 'you' : ''}">
+                          <div class="lb-rank">${medal}</div>
+                          <div class="lb-pilot">
+                            <span>${getFlagForCountry(e.country)} ${this.escapeHtml(e.name)}</span>
+                            ${e.isUser ? '<span class="you-badge">YOU</span>' : ''}
+                            <div class="lb-sub">${e.scenarioLabel} · ${e.handling === 'realistic' ? 'SIM' : 'ARCADE'} · -${e.touchdownFpm} fpm</div>
+                          </div>
+                          <div class="lb-grade">${e.grade}</div>
+                          <div class="lb-score">${e.score}</div>
+                        </div>
+                      `;
+                    })
+                    .join('')
+            }
+          </div>
+
+          <div class="secondary-row" style="margin-top:12px;">
+            <button class="secondary-btn" id="lb-back">Done</button>
+            <button class="secondary-btn danger-outline" id="lb-reset">Clear My Local Scores</button>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const close = () => {
+      this.menuSubView = 'main';
+      this.renderOverlay(lastTelemetry);
+    };
+    this.root.querySelector('#lb-close')?.addEventListener('click', close);
+    this.root.querySelector('#lb-back')?.addEventListener('click', close);
+    this.root.querySelectorAll<HTMLButtonElement>('[data-lbf]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.boardFilter = btn.dataset.lbf || 'all';
+        this.renderLeaderboard(lastTelemetry);
+      });
+    });
+    const resetBtn = this.root.querySelector('#lb-reset') as HTMLButtonElement | null;
+    if (resetBtn) {
+      let armed = false;
+      resetBtn.addEventListener('click', () => {
+        if (!armed) {
+          armed = true;
+          resetBtn.textContent = 'Tap again to confirm';
+          setTimeout(() => {
+            armed = false;
+            if (resetBtn.isConnected) resetBtn.textContent = 'Clear My Local Scores';
+          }, 3000);
+          return;
+        }
+        this.cb.onClearLeaderboard();
+        this.renderLeaderboard(lastTelemetry);
+      });
     }
   }
 
   private renderMenu(): void {
     const sc = this.activeScenario;
     const canFullscreen = Boolean(document.documentElement.requestFullscreen);
+    const p = this.pilot;
     this.root.innerHTML = `
       <div class="modal-backdrop">
         <div class="menu-card">
@@ -176,6 +419,23 @@ export class GameHUD {
             </div>
             <div class="rwy-badge glass-pill">${sc.runwayLabel}</div>
           </div>
+
+          ${
+            p
+              ? `
+            <div class="pilot-bar">
+              <div class="pilot-info">
+                <span class="pilot-flag">${getFlagForCountry(p.country)}</span>
+                <span><b>${this.escapeHtml(p.name)}</b> · Best <b>${p.bestScore}</b> · ${p.totalLandings} landings</span>
+              </div>
+              <div class="pilot-actions">
+                <button class="pilot-chip-btn" id="btn-edit-pilot">Edit</button>
+                <button class="pilot-chip-btn gold" id="btn-open-lb">🏆 Leaderboard</button>
+              </div>
+            </div>
+          `
+              : ''
+          }
 
           <div class="section-label">Choose Approach & Weather</div>
           <div class="scenario-grid">
@@ -244,6 +504,22 @@ export class GameHUD {
       }
     });
     this.root.querySelector('#btn-fly')?.addEventListener('click', () => this.cb.onStartFlight());
+    this.root.querySelector('#btn-edit-pilot')?.addEventListener('click', () => {
+      this.menuSubView = 'onboarding';
+      this.renderOnboarding();
+    });
+    this.root.querySelector('#btn-open-lb')?.addEventListener('click', () => {
+      this.menuSubView = 'leaderboard';
+      this.renderLeaderboard();
+    });
+  }
+
+  private escapeHtml(str: string): string {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   }
 
   private renderInFlight(): void {
@@ -612,6 +888,13 @@ export class GameHUD {
             <div>
               <div class="stat-label">${crashed ? 'Cause' : 'Final Score'}</div>
               <div class="score-number ${crashed ? 'crash' : ''}">${crashed ? '0' : score?.total ?? 0}<span style="font-size:18px;color:var(--text-muted);"> / 1000</span></div>
+              ${
+                !crashed && this.lastRank > 0
+                  ? `<div class="rank-pill ${this.lastIsNewBest ? 'best' : ''}">
+                      ${this.lastIsNewBest ? '🏆 NEW PERSONAL BEST · ' : ''}Leaderboard #${this.lastRank}
+                    </div>`
+                  : ''
+              }
             </div>
             <div style="text-align:right;max-width:250px;font-size:12.5px;color:#e2e8f0;">
               ${score?.summaryNote ?? t?.crashReason ?? ''}
@@ -647,6 +930,7 @@ export class GameHUD {
 
           <button class="primary-cta" id="res-retry">Try Again (R)</button>
           <div class="secondary-row">
+            <button class="secondary-btn" id="res-lb">🏆 Leaderboard</button>
             <button class="secondary-btn" id="res-next">Next Airport</button>
             <button class="secondary-btn" id="res-menu">Menu</button>
           </div>
@@ -655,6 +939,10 @@ export class GameHUD {
     `;
 
     this.root.querySelector('#res-retry')?.addEventListener('click', () => this.cb.onRestart());
+    this.root.querySelector('#res-lb')?.addEventListener('click', () => {
+      this.menuSubView = 'leaderboard';
+      this.renderLeaderboard(t);
+    });
     this.root.querySelector('#res-next')?.addEventListener('click', () => this.cb.onNextScenario());
     this.root.querySelector('#res-menu')?.addEventListener('click', () => this.cb.onBackToMenu());
   }
@@ -695,18 +983,24 @@ export class GameHUD {
 
     if (this.elDist && this.elDistLabel) {
       if (t.distanceToThresholdM > 2) {
-        this.elDistLabel.textContent = 'Runway';
+        this.elDistLabel.textContent = this.activeScenario.isRoute ? 'To BOM' : 'Runway';
         this.elDist.innerHTML =
           t.distanceToThresholdM >= 1000
             ? `${(t.distanceToThresholdM / 1000).toFixed(1)}<span class="stat-unit">km</span>`
             : `${Math.round(t.distanceToThresholdM)}<span class="stat-unit">m</span>`;
       } else {
-        const boxCenter = this.activeScenario.targetBoxStartM + this.activeScenario.targetBoxLengthM * 0.5;
-        const toBox = Math.round(boxCenter - t.distanceAlongRunwayM);
-        this.elDistLabel.textContent = t.onTargetBox ? 'IN BOX!' : 'Red Box';
-        this.elDist.innerHTML = t.onTargetBox
-          ? `<span style="color:#34d399;">HOLD</span>`
-          : `${toBox}<span class="stat-unit">m</span>`;
+        const boxStart = this.activeScenario.targetBoxStartM;
+        const boxEnd = boxStart + this.activeScenario.targetBoxLengthM;
+        if (t.onTargetBox) {
+          this.elDistLabel.textContent = 'IN BOX!';
+          this.elDist.innerHTML = `<span style="color:#34d399;">STOP</span>`;
+        } else if (t.distanceAlongRunwayM < boxStart) {
+          this.elDistLabel.textContent = 'Red Box';
+          this.elDist.innerHTML = `${Math.round(boxStart - t.distanceAlongRunwayM)}<span class="stat-unit">m</span>`;
+        } else {
+          this.elDistLabel.textContent = 'Past Box';
+          this.elDist.innerHTML = `<span style="color:#fbbf24;">+${Math.round(t.distanceAlongRunwayM - boxEnd)}</span><span class="stat-unit">m</span>`;
+        }
       }
     }
 

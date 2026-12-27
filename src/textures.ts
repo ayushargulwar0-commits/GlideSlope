@@ -60,7 +60,7 @@ export function createRunwayTexture(sc: Scenario): THREE.CanvasTexture {
   }
 
   // Runway number stencil (e.g. "20", "27", "34", "28R")
-  const rwyNum = sc.runwayLabel.split(' ')[1] || '20';
+  const rwyNum = sc.id === 'nag-bom-route' ? '27' : sc.runwayLabel.split(' ')[1] || '20';
   ctx.save();
   ctx.fillStyle = 'rgba(242,244,248,0.88)';
   ctx.font = 'bold 165px "Segoe UI", Arial, sans-serif';

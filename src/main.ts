@@ -12,6 +12,17 @@ import { EnvironmentBuilder } from './scene/environment';
 import { SCENARIOS } from './scenarios';
 import { calculateLandingScore } from './scoring';
 import {
+  LeaderboardEntry,
+  PilotProfile,
+  clearUserLeaderboard,
+  loadLeaderboard,
+  loadPilotProfile,
+  loadPreferences,
+  recordFlightResult,
+  savePilotProfile,
+  savePreferences,
+} from './storage';
+import {
   ControlSide,
   FlapsDetent,
   FlightTelemetry,
@@ -51,6 +62,10 @@ class FinalApproachApp {
   private readonly isMobile = isTouchDevice();
   private simSpeed = 1;
   private lastScore: ScoreBreakdown | null = null;
+  private pilot: PilotProfile | null = null;
+  private leaderboard: LeaderboardEntry[] = [];
+  private lastRank = 0;
+  private lastIsNewBest = false;
   private telemetry: FlightTelemetry;
   private menuOrbitTime = 0;
   private lastTime = performance.now();
@@ -82,7 +97,17 @@ class FinalApproachApp {
     this.effects = new FlightEffects();
     this.scene.add(this.effects.group);
 
+    // Restore saved pilot profile, preferences & leaderboard from browser localStorage
+    const savedPrefs = loadPreferences();
+    this.handling = savedPrefs.handling;
+    this.controlSide = savedPrefs.controlSide;
+    this.showTouchHud =
+      savedPrefs.touchHudOverride !== undefined ? savedPrefs.touchHudOverride : isTouchDevice();
+    this.pilot = loadPilotProfile();
+    this.leaderboard = loadLeaderboard();
+
     this.audio = new FlightAudio();
+    this.audio.setMuted(savedPrefs.muted);
     this.physics = new FlightPhysics(initialSc, this.handling);
     this.telemetry = this.physics.getTelemetry();
 
@@ -111,6 +136,7 @@ class FinalApproachApp {
       },
       onCycleSimSpeed: () => this.cycleSimSpeed(),
     });
+    this.inputs.setInvertPitch(savedPrefs.invertPitch);
 
     const hudRoot = document.getElementById('hud-root') as HTMLElement;
     this.hud = new GameHUD(hudRoot, SCENARIOS, initialSc, {
@@ -118,18 +144,31 @@ class FinalApproachApp {
       onSetHandling: (mode) => {
         this.handling = mode;
         this.physics.setHandling(mode);
+        this.persistPrefs();
         this.syncHud();
       },
       onSetControlSide: (side) => {
         this.controlSide = side;
+        this.persistPrefs();
         this.syncHud();
       },
       onToggleTouchHud: () => {
         this.showTouchHud = !this.showTouchHud;
+        this.persistPrefs(true);
         this.syncHud();
       },
       onToggleInvertPitch: () => {
         this.inputs.setInvertPitch(!this.inputs.getInvertPitch());
+        this.persistPrefs();
+        this.syncHud();
+      },
+      onSavePilot: (name, country) => {
+        this.pilot = savePilotProfile(name, country);
+        this.leaderboard = loadLeaderboard();
+        this.syncHud();
+      },
+      onClearLeaderboard: () => {
+        this.leaderboard = clearUserLeaderboard();
         this.syncHud();
       },
       onStartFlight: () => this.startFlight(),
@@ -155,6 +194,7 @@ class FinalApproachApp {
       onToggleMute: () => {
         this.audio.unlock();
         this.audio.setMuted(!this.audio.isMuted());
+        this.persistPrefs();
         this.syncHud();
       },
       onToggleGear: () => this.inputs.toggleGear(),
@@ -266,6 +306,17 @@ class FinalApproachApp {
     this.syncHud();
   }
 
+  private persistPrefs(saveTouchOverride = false): void {
+    const prev = loadPreferences();
+    savePreferences({
+      handling: this.handling,
+      controlSide: this.controlSide,
+      invertPitch: this.inputs.getInvertPitch(),
+      muted: this.audio.isMuted(),
+      touchHudOverride: saveTouchOverride ? this.showTouchHud : prev.touchHudOverride,
+    });
+  }
+
   private syncHud(): void {
     this.hud.syncOptions({
       phase: this.phase,
@@ -279,6 +330,10 @@ class FinalApproachApp {
       simSpeed: this.simSpeed,
       score: this.lastScore,
       lastTelemetry: this.telemetry,
+      pilot: this.pilot,
+      leaderboard: this.leaderboard,
+      lastRank: this.lastRank,
+      lastIsNewBest: this.lastIsNewBest,
     });
   }
 
@@ -337,10 +392,23 @@ class FinalApproachApp {
           this.effects.spawnCrashExplosion(this.telemetry.x, this.telemetry.y, this.telemetry.z);
           this.camCtrl.triggerShake(3.0, 0.7);
           this.lastScore = calculateLandingScore(this.telemetry, sc);
+          this.lastRank = 0;
+          this.lastIsNewBest = false;
+          if (this.pilot) {
+            const saved = recordFlightResult(this.pilot, sc, this.telemetry, this.lastScore, this.handling, true);
+            this.pilot = saved.profile;
+          }
           this.setPhase('crashed');
           break;
         } else if (res.event === 'stopped') {
           this.lastScore = calculateLandingScore(this.telemetry, sc);
+          if (this.pilot) {
+            const saved = recordFlightResult(this.pilot, sc, this.telemetry, this.lastScore, this.handling, false);
+            this.pilot = saved.profile;
+            this.lastRank = saved.rank;
+            this.lastIsNewBest = saved.isNewBest;
+            this.leaderboard = loadLeaderboard();
+          }
           this.setPhase('landed');
           break;
         }
