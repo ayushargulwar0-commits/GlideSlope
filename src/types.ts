@@ -5,6 +5,24 @@ export type FlapsDetent = 0 | 1 | 2; // 0: Retracted (0°), 1: Takeoff (15°), 2
 export type GearTarget = 'up' | 'down';
 export type ControlSide = 'left' | 'right';
 export type TimeOfDay = 'sunset' | 'night' | 'fog' | 'dawn';
+export type FlightPhaseLabel = 'TAKEOFF' | 'CLIMB' | 'CRUISE' | 'DESCENT' | 'APPROACH' | 'ROLLOUT';
+
+export interface RouteWaypoint {
+  code: string;
+  name: string;
+  x: number;
+  z: number;
+  targetAltFt: number;
+}
+
+export interface DepartureAirport {
+  code: string;
+  name: string;
+  runwayLabel: string;
+  runwayLengthM: number;
+  runwayWidthM: number;
+  thresholdZ: number; // Aircraft spawns near thresholdZ facing -Z toward Mumbai (z=0)
+}
 
 export interface FlapsSpec {
   detent: FlapsDetent;
@@ -89,6 +107,12 @@ export interface Scenario {
   sunAzimuthDeg: number;
   ambientColor: number;
   ambientIntensity: number;
+  // Optional full cross-country takeoff-to-landing route
+  isRoute?: boolean;
+  estimatedTimeSec?: number;
+  displayTotalKm?: number;
+  departure?: DepartureAirport;
+  waypoints?: RouteWaypoint[];
 }
 
 export interface ControlInputs {
@@ -101,6 +125,7 @@ export interface ControlInputs {
   gearTarget: GearTarget;
   flapsDetent: FlapsDetent;
   trimPitch: number; // -0.5 to +0.5
+  autopilot: boolean;
 }
 
 export interface FlightTelemetry {
@@ -193,6 +218,23 @@ export interface FlightTelemetry {
   elevatorDeflect: number;
   rudderDeflect: number;
   wheelSpinAngle: number;
+
+  // Route, Takeoff, Autopilot & Fuel telemetry
+  flightPhase: FlightPhaseLabel;
+  hasDeparted: boolean;
+  fuelPct: number; // 0..100
+  autopilotActive: boolean;
+  routeProgress: number; // 0..1
+  etaSec: number;
+  activeWaypointIndex: number;
+  activeWaypointCode: string;
+  activeWaypointName: string;
+  activeWaypointDistM: number;
+  activeWaypointAltFt: number;
+  headingDeg: number;
+  routeToast: string;
+  onDepartureRunway: boolean;
+  noseSteerDeg: number;
 }
 
 export interface ScoreBreakdown {

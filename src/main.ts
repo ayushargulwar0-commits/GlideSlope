@@ -49,6 +49,7 @@ class FinalApproachApp {
   private controlSide: ControlSide = 'left';
   private showTouchHud = isTouchDevice();
   private readonly isMobile = isTouchDevice();
+  private simSpeed = 1;
   private lastScore: ScoreBreakdown | null = null;
   private telemetry: FlightTelemetry;
   private menuOrbitTime = 0;
@@ -105,6 +106,10 @@ class FinalApproachApp {
       onAirbrakeChanged: () => {
         this.audio.unlock();
       },
+      onAutopilotChanged: () => {
+        this.audio.unlock();
+      },
+      onCycleSimSpeed: () => this.cycleSimSpeed(),
     });
 
     const hudRoot = document.getElementById('hud-root') as HTMLElement;
@@ -158,6 +163,8 @@ class FinalApproachApp {
       onSetBrakes: (down) => this.inputs.setTouchBrakes(down),
       onSetThrottle: (val) => this.inputs.setThrottle(val),
       onJoystickMove: (roll, pitch) => this.inputs.setTouchStick(roll, pitch),
+      onToggleAutopilot: () => this.inputs.toggleAutopilot(),
+      onCycleSimSpeed: () => this.cycleSimSpeed(),
     });
 
     // Mouse wheel adjusts throttle smoothly during flight
@@ -227,6 +234,7 @@ class FinalApproachApp {
     this.audio.resetCallouts();
     const sc = this.getScenario();
     this.lastScore = null;
+    this.simSpeed = 1;
     this.effects.clearParticles();
     this.telemetry = this.physics.reset(sc, this.handling);
     this.inputs.syncFromState(
@@ -238,6 +246,11 @@ class FinalApproachApp {
     this.aircraft.setExteriorVisible(this.camCtrl.getMode() === 'chase');
     this.cockpit.group.visible = this.camCtrl.getMode() === 'cockpit';
     this.setPhase('flying');
+  }
+
+  private cycleSimSpeed(): void {
+    this.simSpeed = this.simSpeed === 1 ? 2 : this.simSpeed === 2 ? 4 : 1;
+    this.syncHud();
   }
 
   private toggleCamera(): void {
@@ -263,6 +276,7 @@ class FinalApproachApp {
       showTouchHud: this.showTouchHud,
       invertPitch: this.inputs.getInvertPitch(),
       muted: this.audio.isMuted(),
+      simSpeed: this.simSpeed,
       score: this.lastScore,
       lastTelemetry: this.telemetry,
     });
@@ -304,27 +318,32 @@ class FinalApproachApp {
       this.audio.update(this.telemetry, false);
     } else if (this.phase === 'flying') {
       const ctrl = this.inputs.sample(dt);
-      const res = this.physics.step(dt, ctrl);
-      this.telemetry = res.telemetry;
+      const subSteps = this.simSpeed;
+      for (let i = 0; i < subSteps; i++) {
+        const res = this.physics.step(dt, ctrl);
+        this.telemetry = res.telemetry;
 
-      if (res.event === 'gear_locked') {
-        this.audio.playGearLocked();
-      } else if (res.event === 'touchdown') {
-        const fpm = Math.round(res.impactFpm ?? 120);
-        this.audio.playTouchdown(fpm);
-        this.effects.spawnTouchdownSmoke(this.telemetry.x, this.telemetry.z, Math.min(1.5, fpm / 220));
-        this.camCtrl.triggerShake(Math.min(1.8, fpm / 260), 0.35);
-        const tag = fpm <= 100 ? 'BUTTER!' : fpm <= 180 ? 'SMOOTH!' : fpm <= 320 ? 'TOUCHDOWN' : 'FIRM!';
-        this.hud.showTouchdownToast(`${tag}  -${fpm} fpm`);
-      } else if (res.event === 'crash') {
-        this.audio.playCrash();
-        this.effects.spawnCrashExplosion(this.telemetry.x, this.telemetry.y, this.telemetry.z);
-        this.camCtrl.triggerShake(3.0, 0.7);
-        this.lastScore = calculateLandingScore(this.telemetry, sc);
-        this.setPhase('crashed');
-      } else if (res.event === 'stopped') {
-        this.lastScore = calculateLandingScore(this.telemetry, sc);
-        this.setPhase('landed');
+        if (res.event === 'gear_locked') {
+          this.audio.playGearLocked();
+        } else if (res.event === 'touchdown') {
+          const fpm = Math.round(res.impactFpm ?? 120);
+          this.audio.playTouchdown(fpm);
+          this.effects.spawnTouchdownSmoke(this.telemetry.x, this.telemetry.z, Math.min(1.5, fpm / 220));
+          this.camCtrl.triggerShake(Math.min(1.8, fpm / 260), 0.35);
+          const tag = fpm <= 100 ? 'BUTTER!' : fpm <= 180 ? 'SMOOTH!' : fpm <= 320 ? 'TOUCHDOWN' : 'FIRM!';
+          this.hud.showTouchdownToast(`${tag}  -${fpm} fpm`);
+        } else if (res.event === 'crash') {
+          this.audio.playCrash();
+          this.effects.spawnCrashExplosion(this.telemetry.x, this.telemetry.y, this.telemetry.z);
+          this.camCtrl.triggerShake(3.0, 0.7);
+          this.lastScore = calculateLandingScore(this.telemetry, sc);
+          this.setPhase('crashed');
+          break;
+        } else if (res.event === 'stopped') {
+          this.lastScore = calculateLandingScore(this.telemetry, sc);
+          this.setPhase('landed');
+          break;
+        }
       }
 
       this.aircraft.update(this.telemetry, dt);

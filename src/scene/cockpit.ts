@@ -499,30 +499,63 @@ export class VirtualCockpit {
       ctx.stroke();
     }
 
-    const scale = 0.095;
+    const scale = sc.isRoute ? 0.0085 : 0.095;
     ctx.save();
     ctx.translate(ox, oy);
     ctx.rotate(t.yaw);
-    const rx = (0 - t.x) * scale;
-    const ry = (0 - t.z) * scale;
 
-    ctx.strokeStyle = '#e879f9';
-    ctx.setLineDash([10, 10]);
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(rx, ry + 180);
-    ctx.lineTo(rx, ry - sc.runwayLengthM * scale - 40);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (sc.isRoute && sc.waypoints && sc.waypoints.length > 0) {
+      // Draw full Nagpur → Mumbai magenta flight-plan route!
+      ctx.strokeStyle = '#e879f9';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo((0 - t.x) * scale, ((sc.departure?.thresholdZ ?? 46000) - t.z) * scale);
+      for (const wp of sc.waypoints) {
+        ctx.lineTo((wp.x - t.x) * scale, (wp.z - t.z) * scale);
+      }
+      ctx.stroke();
 
-    const rwyLenPx = sc.runwayLengthM * scale;
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(rx - 9, ry - rwyLenPx, 18, rwyLenPx);
+      // Waypoint diamonds & codes
+      ctx.font = 'bold 14px monospace';
+      ctx.textAlign = 'left';
+      for (let i = 0; i < sc.waypoints.length; i++) {
+        const wp = sc.waypoints[i];
+        const wx = (wp.x - t.x) * scale;
+        const wy = (wp.z - t.z) * scale;
+        const isActive = i === t.activeWaypointIndex;
+        ctx.fillStyle = isActive ? '#38bdf8' : '#e879f9';
+        ctx.beginPath();
+        ctx.moveTo(wx, wy - 7);
+        ctx.lineTo(wx + 7, wy);
+        ctx.lineTo(wx, wy + 7);
+        ctx.lineTo(wx - 7, wy);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = isActive ? '#ffffff' : '#cbd5e1';
+        ctx.fillText(wp.code, wx + 10, wy + 5);
+      }
+    } else {
+      const rx = (0 - t.x) * scale;
+      const ry = (0 - t.z) * scale;
 
-    const boxStartPx = sc.targetBoxStartM * scale;
-    const boxLenPx = sc.targetBoxLengthM * scale;
-    ctx.fillStyle = 'rgba(239,68,68,0.65)';
-    ctx.fillRect(rx - 10, ry - boxStartPx - boxLenPx, 20, boxLenPx);
+      ctx.strokeStyle = '#e879f9';
+      ctx.setLineDash([10, 10]);
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry + 180);
+      ctx.lineTo(rx, ry - sc.runwayLengthM * scale - 40);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const rwyLenPx = sc.runwayLengthM * scale;
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(rx - 9, ry - rwyLenPx, 18, rwyLenPx);
+
+      const boxStartPx = sc.targetBoxStartM * scale;
+      const boxLenPx = sc.targetBoxLengthM * scale;
+      ctx.fillStyle = 'rgba(239,68,68,0.65)';
+      ctx.fillRect(rx - 10, ry - boxStartPx - boxLenPx, 20, boxLenPx);
+    }
     ctx.restore();
 
     ctx.strokeStyle = '#fbbf24';
@@ -550,9 +583,9 @@ export class VirtualCockpit {
     ctx.fillStyle = '#cbd5e1';
     ctx.font = '18px monospace';
     ctx.textAlign = 'left';
-    ctx.fillText(`GS ${Math.round(t.groundSpeedKt)} KT`, 20, 66);
+    ctx.fillText(`GS ${Math.round(t.groundSpeedKt)} KT · HDG ${Math.round(t.headingDeg)}°`, 20, 66);
     ctx.textAlign = 'right';
-    ctx.fillText(`WND ${sc.windSpeedKt} KT`, w - 20, 66);
+    ctx.fillText(sc.isRoute ? `FUEL ${Math.round(t.fuelPct)}% ${t.autopilotActive ? '· AP' : ''}` : `WND ${sc.windSpeedKt} KT`, w - 20, 66);
 
     this.ndTex.needsUpdate = true;
   }

@@ -12,6 +12,14 @@ export class EnvironmentBuilder {
   private rabbitLights: THREE.Mesh[] = [];
   private towerBeacon?: THREE.Mesh;
   private windsockSegments: THREE.Mesh[] = [];
+  private waypointRings: THREE.Mesh[] = [];
+  private skyDome?: THREE.Mesh;
+  private sunDisc?: THREE.Mesh;
+  private sunLight?: THREE.DirectionalLight;
+  private groundMesh?: THREE.Mesh;
+  private farmTex?: THREE.CanvasTexture;
+  private activeScene?: THREE.Scene;
+  private activeScenario?: Scenario;
   private time = 0;
 
   public build(sc: Scenario, scene: THREE.Scene): void {
@@ -19,34 +27,37 @@ export class EnvironmentBuilder {
     this.papiBulbs = [];
     this.rabbitLights = [];
     this.windsockSegments = [];
+    this.waypointRings = [];
+    this.activeScene = scene;
+    this.activeScenario = sc;
 
     // Fog & Sky background
     scene.background = new THREE.Color(sc.fogColor);
     scene.fog = new THREE.FogExp2(sc.fogColor, sc.fogDensity);
 
-    // Sky Dome
+    // Sky Dome (follows player horizontally so 46km Nagpur→Mumbai never exits sky!)
     const skyTex = createSkyGradientTexture(sc);
-    const skyGeo = new THREE.SphereGeometry(9500, 24, 16);
+    const skyGeo = new THREE.SphereGeometry(12000, 24, 16);
     const skyMat = new THREE.MeshBasicMaterial({ map: skyTex, side: THREE.BackSide, fog: false });
-    const skyDome = new THREE.Mesh(skyGeo, skyMat);
-    this.group.add(skyDome);
+    this.skyDome = new THREE.Mesh(skyGeo, skyMat);
+    this.group.add(this.skyDome);
 
     // Sun / Moon Disc
     const elev = (sc.sunElevationDeg * Math.PI) / 180;
     const azim = (sc.sunAzimuthDeg * Math.PI) / 180;
-    const sunDist = 7200;
+    const sunDist = 8500;
     const sunX = Math.sin(azim) * Math.cos(elev) * sunDist;
     const sunY = Math.sin(elev) * sunDist;
     const sunZ = -Math.cos(azim) * Math.cos(elev) * sunDist;
 
     const sunColor = sc.timeOfDay === 'night' ? 0xdbeafe : sc.sunColor;
-    const sunDisc = new THREE.Mesh(
-      new THREE.CircleGeometry(sc.timeOfDay === 'night' ? 140 : 280, 24),
+    this.sunDisc = new THREE.Mesh(
+      new THREE.CircleGeometry(sc.timeOfDay === 'night' ? 140 : 320, 24),
       new THREE.MeshBasicMaterial({ color: sunColor, fog: false })
     );
-    sunDisc.position.set(sunX, sunY, sunZ);
-    sunDisc.lookAt(0, 0, 0);
-    this.group.add(sunDisc);
+    this.sunDisc.position.set(sunX, sunY, sunZ);
+    this.sunDisc.lookAt(0, 0, 0);
+    this.group.add(this.sunDisc);
 
     // Stars at Night
     if (sc.timeOfDay === 'night') {
@@ -85,31 +96,35 @@ export class EnvironmentBuilder {
     sunLight.shadow.camera.right = d;
     sunLight.shadow.camera.top = d;
     sunLight.shadow.camera.bottom = -d;
+    this.sunLight = sunLight;
     this.group.add(sunLight);
 
-    // Ground Farmland Plane
+    // Ground Farmland Plane (seamless UV-wrapped infinite terrain follows aircraft on route!)
     const farmTex = createFarmlandTexture(sc);
+    this.farmTex = farmTex;
     const groundMat = new THREE.MeshStandardMaterial({
       map: farmTex,
       roughness: 0.94,
       metalness: 0.02,
     });
-    const ground = new THREE.Mesh(new THREE.PlaneGeometry(18000, 18000), groundMat);
+    const groundSize = 22000;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(groundSize, groundSize), groundMat);
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.15;
     ground.receiveShadow = true;
+    this.groundMesh = ground;
     this.group.add(ground);
 
-    // Ocean shimmer on Mumbai Coastal approach side (+Z)
-    if (sc.id === 'bom-27') {
+    // Arabian Sea shimmer on Mumbai approach / arrival coast!
+    if (sc.id === 'bom-27' || sc.id === 'nag-bom-route') {
       const seaMat = new THREE.MeshStandardMaterial({
-        color: 0x0b1f3b,
+        color: sc.id === 'bom-27' ? 0x0b1f3b : 0x164a70,
         roughness: 0.25,
-        metalness: 0.65,
+        metalness: 0.62,
       });
-      const sea = new THREE.Mesh(new THREE.PlaneGeometry(16000, 9000), seaMat);
+      const sea = new THREE.Mesh(new THREE.PlaneGeometry(18000, sc.id === 'nag-bom-route' ? 8500 : 9000), seaMat);
       sea.rotation.x = -Math.PI / 2;
-      sea.position.set(0, 0.02, 4680);
+      sea.position.set(sc.id === 'nag-bom-route' ? -3200 : 0, 0.02, sc.id === 'nag-bom-route' ? -5200 : 4680);
       this.group.add(sea);
     }
 
@@ -120,8 +135,159 @@ export class EnvironmentBuilder {
     this.buildWindsock(sc);
     this.buildMountains(sc);
     this.buildTrees(sc);
-    if (sc.id === 'bom-27') {
+    if (sc.id === 'bom-27' || sc.id === 'nag-bom-route') {
       this.buildCitySkyline(sc);
+    }
+    if (sc.isRoute) {
+      this.buildDepartureAirport(sc);
+      this.buildRouteFeatures(sc);
+    }
+  }
+
+  private buildDepartureAirport(sc: Scenario): void {
+    const dep = sc.departure;
+    if (!dep) return;
+
+    const depStartZ = dep.thresholdZ;
+    const depCenterZ = depStartZ - dep.runwayLengthM / 2;
+
+    // Graded grass strip
+    const strip = new THREE.Mesh(
+      new THREE.PlaneGeometry(dep.runwayWidthM + 96, dep.runwayLengthM + 260),
+      new THREE.MeshStandardMaterial({ color: 0x5d7240, roughness: 0.95 })
+    );
+    strip.rotation.x = -Math.PI / 2;
+    strip.position.set(0, -0.05, depCenterZ);
+    this.group.add(strip);
+
+    // Asphalt departure runway texture (clean stripes + "14" stencil)
+    const c = document.createElement('canvas');
+    c.width = 512;
+    c.height = 2048;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#31373f';
+    ctx.fillRect(0, 0, 512, 2048);
+    ctx.fillStyle = '#f2f4f8';
+    ctx.fillRect(24, 0, 10, 2048);
+    ctx.fillRect(478, 0, 10, 2048);
+    // Piano keys at departure start (bottom of canvas)
+    for (let i = 0; i < 8; i++) {
+      if (i === 3 || i === 4) continue;
+      ctx.fillRect(58 + i * 50, 1930, 34, 90);
+    }
+    ctx.font = 'bold 92px Arial';
+    ctx.textAlign = 'center';
+    ctx.fillText('14', 256, 1840);
+    // Dashed centerline
+    for (let y = 120; y < 1720; y += 90) {
+      ctx.fillRect(251, y, 10, 52);
+    }
+    const depTex = new THREE.CanvasTexture(c);
+    depTex.colorSpace = THREE.SRGBColorSpace;
+    const depRwy = new THREE.Mesh(
+      new THREE.PlaneGeometry(dep.runwayWidthM, dep.runwayLengthM),
+      new THREE.MeshStandardMaterial({ map: depTex, roughness: 0.84 })
+    );
+    depRwy.rotation.x = -Math.PI / 2;
+    depRwy.position.set(0, 0.03, depCenterZ);
+    depRwy.receiveShadow = true;
+    this.group.add(depRwy);
+
+    // Runway edge lights along Nagpur
+    const bulbGeo = new THREE.SphereGeometry(0.65, 6, 6);
+    const whiteMat = new THREE.MeshBasicMaterial({ color: 0xffe9b5 });
+    const greenMat = new THREE.MeshBasicMaterial({ color: 0x22e568 });
+    for (let z = depStartZ; z >= depStartZ - dep.runwayLengthM; z -= 120) {
+      for (const side of [-1, 1] as const) {
+        const l = new THREE.Mesh(bulbGeo, whiteMat);
+        l.position.set(side * (dep.runwayWidthM / 2 + 2), 0.5, z);
+        this.group.add(l);
+      }
+    }
+    for (let x = -dep.runwayWidthM / 2; x <= dep.runwayWidthM / 2; x += 6) {
+      const g = new THREE.Mesh(bulbGeo, greenMat);
+      g.position.set(x, 0.45, depStartZ + 2);
+      this.group.add(g);
+    }
+
+    // Nagpur Terminal & Control Tower (right side)
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe3e6ea, roughness: 0.78 });
+    const winMat = new THREE.MeshBasicMaterial({ color: 0x3b6588 });
+    const sideX = dep.runwayWidthM / 2 + 92;
+    const term = new THREE.Mesh(new THREE.BoxGeometry(40, 16, 130), wallMat);
+    term.position.set(sideX, 8, depCenterZ + 380);
+    const termWin = new THREE.Mesh(new THREE.BoxGeometry(41, 6, 118), winMat);
+    termWin.position.set(sideX, 9.5, depCenterZ + 380);
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 6, 38, 8), wallMat);
+    tower.position.set(sideX - 8, 19, depCenterZ + 240);
+    const cab = new THREE.Mesh(new THREE.CylinderGeometry(8.8, 6.2, 7.5, 8), winMat);
+    cab.position.set(sideX - 8, 40, depCenterZ + 240);
+    this.group.add(term, termWin, tower, cab);
+  }
+
+  private buildRouteFeatures(sc: Scenario): void {
+    // 1. Translucent Glowing Sky Waypoint Rings along the Nagpur→Mumbai flight path!
+    if (sc.waypoints) {
+      const ringGeo = new THREE.TorusGeometry(110, 5.5, 10, 32);
+      for (let i = 0; i < sc.waypoints.length - 1; i++) {
+        const wp = sc.waypoints[i];
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.55,
+          fog: false,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.set(wp.x, wp.targetAltFt / 3.28084, wp.z);
+        this.group.add(ring);
+        this.waypointRings.push(ring);
+      }
+    }
+
+    // 2. Western Ghats Mountain Range crossing around z = 11,500 .. 16,000!
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x4f6349, roughness: 0.94, flatShading: true });
+    const ridgeMat = new THREE.MeshStandardMaterial({ color: 0x625a4d, roughness: 0.95, flatShading: true });
+    for (let z = 9500; z <= 18500; z += 1300) {
+      for (const side of [-1, 1] as const) {
+        const distX = 780 + Math.random() * 1400;
+        const h = 420 + Math.random() * 680;
+        const r = 680 + Math.random() * 520;
+        const m = new THREE.Mesh(new THREE.ConeGeometry(r, h, 8), Math.random() > 0.4 ? rockMat : ridgeMat);
+        m.position.set(side * distX, h * 0.44, z + (Math.random() - 0.5) * 600);
+        this.group.add(m);
+      }
+    }
+    // Gentle Deccan Plateau hills between Nagpur & Aurangabad
+    for (let z = 22000; z <= 40000; z += 2600) {
+      for (const side of [-1, 1] as const) {
+        const distX = 1100 + Math.random() * 2000;
+        const h = 210 + Math.random() * 280;
+        const m = new THREE.Mesh(new THREE.ConeGeometry(850, h, 7), ridgeMat);
+        m.position.set(side * distX, h * 0.42, z);
+        this.group.add(m);
+      }
+    }
+
+    // 3. Soft Volumetric-Style Floating Clouds across the 46 km cruise route!
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.95,
+      transparent: true,
+      opacity: 0.78,
+    });
+    const puffGeo = new THREE.DodecahedronGeometry(95, 1);
+    for (let z = 3000; z <= 42000; z += 1800) {
+      const cluster = new THREE.Group();
+      const cx = (Math.random() - 0.5) * 4200;
+      const cy = 620 + Math.random() * 980;
+      cluster.position.set(cx, cy, z + (Math.random() - 0.5) * 700);
+      for (let p = 0; p < 4; p++) {
+        const puff = new THREE.Mesh(puffGeo, cloudMat);
+        puff.position.set((p - 1.5) * 90 + (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 40, (Math.random() - 0.5) * 60);
+        puff.scale.set(1.2 + Math.random() * 0.6, 0.42 + Math.random() * 0.25, 0.9 + Math.random() * 0.4);
+        cluster.add(puff);
+      }
+      this.group.add(cluster);
     }
   }
 
@@ -484,6 +650,57 @@ export class EnvironmentBuilder {
     // Animate fluttering windsock
     for (let i = 0; i < this.windsockSegments.length; i++) {
       this.windsockSegments[i].position.x = Math.sin(this.time * 6.5 + i * 0.9) * (0.04 + i * 0.04);
+    }
+
+    // Keep infinite sky dome, ground plane & shadow camera following aircraft smoothly!
+    if (this.skyDome) {
+      this.skyDome.position.set(t.x, 0, t.z);
+    }
+    if (this.sunDisc && this.activeScenario) {
+      const elev = (this.activeScenario.sunElevationDeg * Math.PI) / 180;
+      const azim = (this.activeScenario.sunAzimuthDeg * Math.PI) / 180;
+      const sunDist = 8500;
+      // Gently lower sun toward golden sunset horizon across the Nagpur→Mumbai flight!
+      const prog = this.activeScenario.isRoute ? t.routeProgress : 0;
+      const dynamicElev = elev * (1 - prog * 0.62);
+      this.sunDisc.position.set(
+        t.x + Math.sin(azim) * Math.cos(dynamicElev) * sunDist,
+        Math.sin(dynamicElev) * sunDist,
+        t.z - Math.cos(azim) * Math.cos(dynamicElev) * sunDist
+      );
+      this.sunDisc.lookAt(t.x, t.y, t.z);
+    }
+    if (this.groundMesh && this.farmTex) {
+      this.groundMesh.position.x = t.x;
+      this.groundMesh.position.z = t.z;
+      const uvScale = 16 / 22000;
+      this.farmTex.offset.set(t.x * uvScale, -t.z * uvScale);
+    }
+    if (this.sunLight) {
+      this.sunLight.position.set(t.x - 160, 260, t.z - 120);
+      this.sunLight.target.position.set(t.x, 0, t.z);
+      this.sunLight.target.updateMatrixWorld();
+    }
+
+    // Gentle morning -> golden sunset fog color shift on Nagpur→Mumbai route!
+    if (this.activeScenario?.isRoute && this.activeScene?.fog instanceof THREE.FogExp2) {
+      const cStart = new THREE.Color(0xc8d2da); // crisp Nagpur morning
+      const cEnd = new THREE.Color(0xd99e7e); // warm Mumbai sunset coast
+      cStart.lerp(cEnd, t.routeProgress);
+      this.activeScene.fog.color.copy(cStart);
+      if (this.activeScene.background instanceof THREE.Color) {
+        this.activeScene.background.copy(cStart);
+      }
+    }
+
+    // Pulse sky waypoint rings gently & fade active ring
+    for (let i = 0; i < this.waypointRings.length; i++) {
+      const ring = this.waypointRings[i];
+      const mat = ring.material as THREE.MeshBasicMaterial;
+      const isActive = i === t.activeWaypointIndex;
+      mat.color.setHex(isActive ? 0x34d399 : i < t.activeWaypointIndex ? 0x475569 : 0x38bdf8);
+      mat.opacity = isActive ? 0.52 + Math.sin(this.time * 4) * 0.2 : 0.22;
+      ring.rotation.z = this.time * (isActive ? 0.35 : 0.08);
     }
   }
 

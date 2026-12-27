@@ -11,6 +11,8 @@ export interface InputCallbacks {
   onGearChanged: (target: GearTarget) => void;
   onFlapsChanged: (detent: FlapsDetent) => void;
   onAirbrakeChanged: (active: boolean) => void;
+  onAutopilotChanged?: (active: boolean) => void;
+  onCycleSimSpeed?: () => void;
 }
 
 export class InputManager {
@@ -21,6 +23,7 @@ export class InputManager {
   private gearTarget: GearTarget = 'up';
   private flapsDetent: FlapsDetent = 0;
   private airbrake = false;
+  private autopilot = false;
   private touchBrakes = false;
   private touchPitch = 0;
   private touchRoll = 0;
@@ -38,6 +41,7 @@ export class InputManager {
     this.flapsDetent = flapsDetent;
     this.throttle = throttle;
     this.airbrake = false;
+    this.autopilot = false;
     this.touchBrakes = false;
     this.trimPitch = 0;
   }
@@ -110,6 +114,18 @@ export class InputManager {
     }
   }
 
+  public toggleAutopilot(): void {
+    this.autopilot = !this.autopilot;
+    this.callbacks.onAutopilotChanged?.(this.autopilot);
+  }
+
+  public setAutopilot(active: boolean): void {
+    if (this.autopilot !== active) {
+      this.autopilot = active;
+      this.callbacks.onAutopilotChanged?.(active);
+    }
+  }
+
   private bindKeyboard(): void {
     window.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
@@ -127,6 +143,8 @@ export class InputManager {
         else this.cycleFlaps(1);
       } else if (e.code === 'KeyV') this.cycleFlaps(-1);
       else if (e.code === 'KeyB') this.toggleAirbrake();
+      else if (e.code === 'KeyX') this.toggleAutopilot();
+      else if (e.code === 'KeyT') this.callbacks.onCycleSimSpeed?.();
       else if (e.code === 'KeyC') this.callbacks.onToggleCamera();
       else if (e.code === 'KeyR') this.callbacks.onRestart();
       else if (e.code === 'KeyP' || e.code === 'Escape') this.callbacks.onTogglePause();
@@ -222,6 +240,7 @@ export class InputManager {
       gearTarget: this.gearTarget,
       flapsDetent: this.flapsDetent,
       trimPitch: this.trimPitch,
+      autopilot: this.autopilot,
     };
   }
 }

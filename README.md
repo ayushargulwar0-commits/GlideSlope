@@ -10,8 +10,10 @@ A realistic 3D web & mobile flight landing game built with **Three.js**, **TypeS
   - **Airbrakes / Spoilers**: Hinged top-wing panels adding drag mid-air and lift-dump on touchdown.
   - **Wheel Brakes**: High-grip runway braking with tire smoke puffs.
 - **Camera Controller**: Toggle (`C`) between a spring-damped **3rd-Person Chase Camera** (drag to orbit) and a **1st-Person 3D Virtual Cockpit** with live canvas **PFD** (ILS diamonds), **ND**, **EICAS**, animated 3D yoke, throttle quadrant, flap lever, and gear lever/LEDs.
-- **4 Scenic Approaches**: `PYG 20` Pakyong Sunset, `BOM 27` Mumbai Night Crosswind, `ATQ 34` Amritsar Morning Fog, and `ISB 28R` Islamabad Dawn.
-- **Full Mobile & Desktop Support**: Responsive portrait & landscape phone/tablet layouts, safe-area insets (`100dvh`), PWA manifest, multi-touch pointer isolation, PC keyboard/mouse, and Gamepad API support.
+- **5 Scenic Maps (incl. Full 6-Min Route)**:
+  - **Nagpur → Mumbai (`NAG → BOM`)**: Take off from `NAG 14`, climb past Wardha (`WRD`), Aurangabad (`AUR`), and the **Western Ghats (`GHT`)** through clouds & golden-sunset sky transition, then land at Mumbai (`BOM 27`) with **live route bar, ETA, fuel burn, Autopilot (`AP` / `X`), and time speed (`1× / 2× / 4×` / `T`)**!
+  - Plus 4 classic approaches: `PYG 20` Pakyong Sunset, `BOM 27` Mumbai Night Crosswind, `ATQ 34` Amritsar Morning Fog, and `ISB 28R` Islamabad Dawn.
+- **Full Mobile & Desktop Support**: Responsive portrait & landscape phone/tablet layouts, safe-area insets (`100dvh`), PWA manifest, multi-touch pointer isolation, joystick ground nosewheel steering after landing, PC keyboard/mouse, and Gamepad API support.
 - **Synthesized Web Audio**: Engine spool whine, wind/airbrake rush, gear/flap mechanics, touchdown thump, tire chirp, and warning chimes.
 
 ## Controls

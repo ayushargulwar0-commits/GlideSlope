@@ -95,29 +95,35 @@ export class FlightPhysics {
   }
 
   private createInitialState(sc: Scenario, handling: HandlingMode): FlightTelemetry {
-    const startAltM = sc.startAltitudeFt / M_TO_FT;
-    const speedMps = sc.startSpeedKt * KT_TO_MPS;
-    const glideAngle = -3.0 * DEG;
+    const isRoute = Boolean(sc.isRoute && sc.departure);
     const startGear = sc.startGearDown;
     const startFlaps = sc.startFlaps;
+    const startAltM = isRoute ? GEAR_BOTTOM_OFFSET_M : sc.startAltitudeFt / M_TO_FT;
+    const speedMps = sc.startSpeedKt * KT_TO_MPS;
+    const glideAngle = isRoute ? 0 : -3.0 * DEG;
 
     const windRad = sc.windDirDeg * DEG;
     const windHeadMps = Math.cos(windRad) * sc.windSpeedKt * KT_TO_MPS;
     const windCrossMps = -Math.sin(windRad) * sc.windSpeedKt * KT_TO_MPS;
 
-    // Give a gentle initial pitch toward a steady approach glide
-    const initPitch = startFlaps === 2 ? 2.5 * DEG : startFlaps === 1 ? 1.8 * DEG : 1.0 * DEG;
-    const initThrottle = handling === 'arcade' ? 0.34 : 0.30;
+    const initPitch = isRoute
+      ? 0
+      : startFlaps === 2
+      ? 2.5 * DEG
+      : startFlaps === 1
+      ? 1.8 * DEG
+      : 1.0 * DEG;
+    const initThrottle = isRoute ? 0.0 : handling === 'arcade' ? 0.34 : 0.30;
+    const initCrab = isRoute ? 0 : Math.atan2(-windCrossMps, Math.max(speedMps, 40));
 
-    // Small initial heading crab into crosswind
-    const initCrab = Math.atan2(-windCrossMps, Math.max(speedMps, 40));
+    const firstWp = sc.waypoints?.[0];
 
     return {
       x: sc.startOffsetM,
       y: startAltM,
       z: sc.startDistanceM,
-      aglM: startAltM - (startGear ? GEAR_BOTTOM_OFFSET_M : BELLY_OFFSET_M),
-      aglFt: (startAltM - (startGear ? GEAR_BOTTOM_OFFSET_M : BELLY_OFFSET_M)) * M_TO_FT,
+      aglM: isRoute ? 0 : startAltM - (startGear ? GEAR_BOTTOM_OFFSET_M : BELLY_OFFSET_M),
+      aglFt: isRoute ? 0 : (startAltM - (startGear ? GEAR_BOTTOM_OFFSET_M : BELLY_OFFSET_M)) * M_TO_FT,
       distanceToThresholdM: sc.startDistanceM,
       distanceAlongRunwayM: -sc.startDistanceM,
 
@@ -125,13 +131,13 @@ export class FlightPhysics {
       pitch: initPitch,
       roll: 0,
 
-      vx: -Math.sin(initCrab * 0.5) * speedMps * 0.5,
-      vy: Math.sin(glideAngle) * speedMps,
-      vz: -Math.cos(glideAngle) * speedMps + windHeadMps * 0.3,
-      iasKt: sc.startSpeedKt,
-      groundSpeedKt: Math.max(10, sc.startSpeedKt - sc.windSpeedKt * Math.cos(windRad)),
-      verticalSpeedFpm: Math.sin(glideAngle) * speedMps * MPS_TO_FPM,
-      aoaDeg: (initPitch - glideAngle) * RAD_TO_DEG,
+      vx: isRoute ? 0 : -Math.sin(initCrab * 0.5) * speedMps * 0.5,
+      vy: isRoute ? 0 : Math.sin(glideAngle) * speedMps,
+      vz: isRoute ? 0 : -Math.cos(glideAngle) * speedMps + windHeadMps * 0.3,
+      iasKt: isRoute ? 0 : sc.startSpeedKt,
+      groundSpeedKt: isRoute ? 0 : Math.max(10, sc.startSpeedKt - sc.windSpeedKt * Math.cos(windRad)),
+      verticalSpeedFpm: isRoute ? 0 : Math.sin(glideAngle) * speedMps * MPS_TO_FPM,
+      aoaDeg: isRoute ? 0 : (initPitch - glideAngle) * RAD_TO_DEG,
       sideslipDeg: 0,
       gForce: 1.0,
       mach: speedMps / 340.3,
@@ -149,22 +155,22 @@ export class FlightPhysics {
       brakesActive: false,
       wheelBrakeIntensity: 0,
 
-      liftRatio: 1,
-      dragN: 36000,
+      liftRatio: isRoute ? 0 : 1,
+      dragN: isRoute ? 0 : 36000,
       thrustN: initThrottle * MAX_THRUST_N,
       stallWarning: false,
       isStalling: false,
       inGroundEffect: false,
 
-      onGround: false,
-      mainGearOnGround: false,
-      noseGearOnGround: false,
-      oleoCompressionMain: 0,
-      oleoCompressionNose: 0,
-      onRunway: false,
+      onGround: isRoute,
+      mainGearOnGround: isRoute,
+      noseGearOnGround: isRoute,
+      oleoCompressionMain: isRoute ? 0.2 : 0,
+      oleoCompressionNose: isRoute ? 0.2 : 0,
+      onRunway: isRoute,
       onTargetBox: false,
 
-      glideSlopeAngleDeg: 3.0,
+      glideSlopeAngleDeg: isRoute ? 0 : 3.0,
       glideSlopeDevDots: 0,
       localizerDevDots: 0,
       windCrossKt: windCrossMps * MPS_TO_KT,
@@ -193,6 +199,22 @@ export class FlightPhysics {
       elevatorDeflect: 0,
       rudderDeflect: 0,
       wheelSpinAngle: 0,
+
+      flightPhase: isRoute ? 'TAKEOFF' : 'APPROACH',
+      hasDeparted: !isRoute,
+      fuelPct: 100,
+      autopilotActive: false,
+      routeProgress: 0,
+      etaSec: sc.estimatedTimeSec ?? 60,
+      activeWaypointIndex: 0,
+      activeWaypointCode: firstWp?.code ?? sc.code,
+      activeWaypointName: firstWp?.name ?? sc.name,
+      activeWaypointDistM: firstWp ? Math.hypot(firstWp.x - sc.startOffsetM, firstWp.z - sc.startDistanceM) : sc.startDistanceM,
+      activeWaypointAltFt: firstWp?.targetAltFt ?? 0,
+      headingDeg: 270,
+      routeToast: isRoute ? 'Full throttle — Rotate at 130 kt!' : '',
+      onDepartureRunway: isRoute,
+      noseSteerDeg: 0,
     };
   }
 
@@ -302,11 +324,42 @@ export class FlightPhysics {
     s.aoaDeg = clamp(aoaRad * RAD_TO_DEG, -25, 35);
     s.sideslipDeg = clamp(sideslipRad * RAD_TO_DEG, -30, 30);
 
-    // 5. Control Surface Deflections & Rotational Dynamics
-    const pitchIn = clamp(inputs.pitch, -1, 1);
-    const rollIn = clamp(inputs.roll, -1, 1);
-    const yawIn = clamp(inputs.yaw, -1, 1);
-    const speedAuthority = clamp(airSpeedMps / 52, 0.25, 1.15);
+    // 5. Control Surface Deflections, Autopilot & Rotational Dynamics
+    let pitchIn = clamp(inputs.pitch, -1, 1);
+    let rollIn = clamp(inputs.roll, -1, 1);
+    let yawIn = clamp(inputs.yaw, -1, 1);
+
+    // Optional LNAV / ALT-Hold Autopilot for cruise!
+    const manualOverride = Math.abs(pitchIn) > 0.28 || Math.abs(rollIn) > 0.28;
+    const canAutopilot =
+      inputs.autopilot &&
+      !s.onGround &&
+      !manualOverride &&
+      s.distanceToThresholdM > 1900;
+    s.autopilotActive = canAutopilot;
+
+    if (canAutopilot) {
+      const wp = sc.waypoints?.[s.activeWaypointIndex];
+      const tx = wp?.x ?? 0;
+      const tz = wp?.z ?? 0;
+      const targetAltFt = wp?.targetAltFt ?? 900;
+
+      // Heading steering toward active waypoint
+      const desiredYaw = Math.atan2(-(tx - s.x), -(tz - s.z));
+      let yawErr = desiredYaw - s.yaw;
+      while (yawErr > Math.PI) yawErr -= Math.PI * 2;
+      while (yawErr < -Math.PI) yawErr += Math.PI * 2;
+      const desiredRoll = clamp(-yawErr * 1.9, -24 * DEG, 24 * DEG);
+      rollIn = clamp((desiredRoll - s.roll) * 2.4, -0.8, 0.8);
+
+      // Smooth climb/descent toward target waypoint altitude
+      const altErrFt = targetAltFt - s.aglFt;
+      const desiredFpm = clamp(altErrFt * 1.35, -1400, 1800);
+      const desiredPitch = clamp((desiredFpm / 1400) * 8 * DEG + 1.5 * DEG, -7 * DEG, 11 * DEG);
+      pitchIn = clamp((desiredPitch - s.pitch) * 3.8, -0.65, 0.65);
+    }
+
+    const speedAuthority = clamp(airSpeedMps / 46, 0.28, 1.2);
 
     this.prevPitchInput = pitchIn;
     this.prevRollInput = rollIn;
@@ -317,6 +370,7 @@ export class FlightPhysics {
     s.rudderDeflect = moveToward(s.rudderDeflect, yawIn, 5.5 * dt);
 
     if (!s.onGround) {
+      s.noseSteerDeg = moveToward(s.noseSteerDeg, 0, 60 * dt);
       // Bank / Roll dynamics
       const maxRollRate = (isArcade ? 32 : 26) * DEG * speedAuthority;
       const targetRollRate = rollIn * maxRollRate;
@@ -344,15 +398,15 @@ export class FlightPhysics {
       this.pitchRate += (targetPitchRate - this.pitchRate) * Math.min(1, pitchDamp * dt);
 
       // Arcade gentle pitch hold around gentle glide / nose-level trim when stick centered
-      if (isArcade && Math.abs(pitchIn) < 0.04) {
-        const neutralPitch = (s.flapsDetent === 2 ? 2.4 : s.flapsDetent === 1 ? 1.5 : 0.8) * DEG + trimOffset;
+      if (isArcade && Math.abs(pitchIn) < 0.04 && !canAutopilot) {
+        const neutralPitch =
+          (s.flightPhase === 'CRUISE' ? 1.2 : s.flapsDetent === 2 ? 2.4 : s.flapsDetent === 1 ? 1.5 : 0.8) * DEG + trimOffset;
         this.pitchRate += ((neutralPitch - s.pitch) * 1.0 - this.pitchRate) * Math.min(1, 2.2 * dt);
       }
 
       // Stall nose-drop tendency
       if (s.isStalling && !isArcade) {
         this.pitchRate -= 14 * DEG * dt;
-        // Slight wing drop in deep stall
         this.rollRate += Math.sin(t * 9.5) * 12 * DEG * dt;
       }
 
@@ -361,9 +415,7 @@ export class FlightPhysics {
       // Yaw dynamics: banked turn coordination + manual rudder
       const bankTurnRate = -(G * Math.tan(clamp(s.roll, -48 * DEG, 48 * DEG))) / Math.max(airSpeedMps, 32);
       const rudderRate = -yawIn * (isArcade ? 12 : 17) * DEG * speedAuthority;
-      // Adverse yaw in realistic sim
       const adverseYaw = isArcade ? 0 : rollIn * 3.0 * DEG;
-      // Weathercock stability in crosswind
       const weathercock = (isArcade ? 0.15 : 0.35) * sideslipRad;
 
       const targetYawRate = bankTurnRate * (isArcade ? 1.0 : 0.88) + rudderRate + adverseYaw - weathercock;
@@ -372,27 +424,61 @@ export class FlightPhysics {
       if (s.yaw > Math.PI) s.yaw -= Math.PI * 2;
       if (s.yaw < -Math.PI) s.yaw += Math.PI * 2;
     } else {
-      // On Ground: Nose-wheel steering + rudder steering, roll leveled by main gear
+      // ON GROUND: Crisp nose-wheel steering from BOTH Joystick (rollIn / A-D / ←-→) AND Rudder (Q/E)!
       this.rollRate = 0;
-      s.roll = moveToward(s.roll, 0, 18 * DEG * dt);
+      s.roll = moveToward(s.roll, 0, 22 * DEG * dt);
 
-      // Smoothly bring nose wheel down after touchdown (unless pitching up strongly above Vr)
-      const elevatorLift = pitchIn * 9 * DEG * clamp((s.iasKt - 60) / 70, 0, 1);
-      if (s.pitch > 0.3 * DEG && elevatorLift < 0.04) {
-        const dropRate = s.hasTouchedDown ? (s.pitch > 5 * DEG ? 6.5 : 4.2) * DEG : 5 * DEG;
+      // Takeoff Rotation / Nose drop
+      const canRotate = s.iasKt >= 98 && pitchIn > 0.12;
+      const elevatorLift = canRotate
+        ? pitchIn * 12.5 * DEG * clamp((s.iasKt - 95) / 42, 0.25, 1)
+        : 0;
+
+      if (canRotate) {
+        s.pitch = clamp(moveToward(s.pitch, elevatorLift, 11 * DEG * dt), -0.5 * DEG, 12.5 * DEG);
+      } else if (s.pitch > 0.25 * DEG) {
+        const dropRate = (s.pitch > 5 * DEG ? 6.5 : 4.2) * DEG;
         s.pitch = moveToward(s.pitch, 0, dropRate * dt);
       } else {
-        const maxGroundPitch = s.iasKt > 95 ? 11 * DEG : 1.5 * DEG;
-        s.pitch = clamp(moveToward(s.pitch, Math.max(0, elevatorLift), 10 * DEG * dt), -0.5 * DEG, maxGroundPitch);
+        s.pitch = moveToward(s.pitch, 0, 6 * DEG * dt);
       }
       this.pitchRate = 0;
 
-      // Ground steering: Q/E rudder + roll/aileron assisted in Arcade
-      const steerInput = isArcade ? clamp(yawIn + rollIn * 0.65, -1, 1) : yawIn;
-      const steerSpeedFactor = clamp(s.groundSpeedKt / 18, 0, 1) * clamp(1.3 - s.groundSpeedKt / 190, 0.35, 1.0);
-      const targetGroundYawRate = -steerInput * 20 * DEG * steerSpeedFactor;
-      this.yawRate += (targetGroundYawRate - this.yawRate) * Math.min(1, 6.0 * dt);
-      s.yaw += this.yawRate * dt;
+      // Ground steering: ALWAYS allow Joystick left/right (rollIn) + Rudder (yawIn) so mobile & PC can steer cleanly after landing!
+      const steerInput = clamp(yawIn + rollIn, -1, 1);
+      s.noseSteerDeg = moveToward(s.noseSteerDeg, -steerInput * 32, 160 * dt);
+
+      const curGroundSpdKt = Math.hypot(s.vx, s.vz) * MPS_TO_KT;
+      if (s.gearLockedDown && curGroundSpdKt > 0.4) {
+        // Strong agile steering at taxi speed (5-45 kt), smooth high-speed rollout stability (>90 kt)
+        const lowSpdRamp = clamp(curGroundSpdKt / 6, 0.15, 1.0);
+        const highSpdDamp = clamp(1.25 - curGroundSpdKt / 185, 0.42, 1.0);
+        const maxSteerDegPerSec = curGroundSpdKt < 50 ? 28 : 19;
+        const targetGroundYawRate = -steerInput * maxSteerDegPerSec * DEG * lowSpdRamp * highSpdDamp;
+        this.yawRate += (targetGroundYawRate - this.yawRate) * Math.min(1, 9.0 * dt);
+      } else {
+        this.yawRate = moveToward(this.yawRate, 0, 4.0 * dt);
+      }
+
+      const dYaw = this.yawRate * dt;
+      s.yaw += dYaw;
+      if (s.yaw > Math.PI) s.yaw -= Math.PI * 2;
+      if (s.yaw < -Math.PI) s.yaw += Math.PI * 2;
+
+      // True nosewheel rolling constraint: rotate horizontal ground velocity vector cleanly with yaw!
+      if (s.gearLockedDown && Math.abs(dYaw) > 0.00001) {
+        const gSpd = Math.hypot(s.vx, s.vz);
+        if (gSpd > 0.25) {
+          const sinY = Math.sin(s.yaw);
+          const cosY = Math.cos(s.yaw);
+          // Smoothly align velocity along aircraft forward direction (-sinY, -cosY) so turning feels instant & natural!
+          const targetVx = -sinY * gSpd;
+          const targetVz = -cosY * gSpd;
+          const alignAlpha = Math.min(1, (s.onRunway ? 10.5 : 6.0) * dt);
+          s.vx += (targetVx - s.vx) * alignAlpha;
+          s.vz += (targetVz - s.vz) * alignAlpha;
+        }
+      }
     }
 
     // Track max bank on final approach
@@ -451,8 +537,15 @@ export class FlightPhysics {
     const dragN = q * WING_AREA_M2 * cdTotal;
     s.dragN = dragN;
 
-    // Thrust
-    const thrustN = s.throttleActual * MAX_THRUST_N;
+    // Fuel burn (~48-55% across a 6-minute Nagpur→Mumbai cruise, dead-stick glide if somehow empty!)
+    if (sc.isRoute) {
+      const burnPerSec = 0.04 + s.throttleActual * 0.16; // ~0.16%/s at 75% cruise -> ~58% over 360s
+      s.fuelPct = Math.max(0, s.fuelPct - burnPerSec * dt);
+    }
+
+    // Thrust (zero if out of fuel)
+    const effectiveThrottle = s.fuelPct > 0 ? s.throttleActual : 0;
+    const thrustN = effectiveThrottle * MAX_THRUST_N;
     s.thrustN = thrustN;
 
     // 7. Sum Forces in World Space
@@ -569,22 +662,115 @@ export class FlightPhysics {
     s.aglFt = s.aglM * M_TO_FT;
     s.verticalSpeedFpm = s.vy * MPS_TO_FPM;
 
-    // Runway bounds check
+    // Check for clean liftoff from ground on Takeoff or Go-Around!
+    if (s.onGround && liftN > WEIGHT_N * 1.02 && s.iasKt >= 112 && s.pitch >= 3.5 * DEG) {
+      s.onGround = false;
+      s.vy = Math.max(s.vy, 1.8);
+      if (sc.isRoute && !s.hasDeparted) {
+        s.routeToast = 'Positive climb — Retract gear (G)!';
+      }
+    }
+
+    // Runway bounds check (Destination Mumbai/Airport OR Departure Nagpur!)
     const distDownRunway = -s.z;
-    const halfWidth = sc.runwayWidthM / 2 + 2.0; // slight shoulder margin
+    const halfWidth = sc.runwayWidthM / 2 + 2.0;
     s.distanceToThresholdM = Math.max(0, s.z);
     s.distanceAlongRunwayM = distDownRunway;
-    s.onRunway =
+
+    const onDestRunway =
       distDownRunway >= -15 &&
       distDownRunway <= sc.runwayLengthM + 25 &&
       Math.abs(s.x) <= halfWidth;
+
+    const dep = sc.departure;
+    const onDepRunway = dep
+      ? s.z <= dep.thresholdZ + 25 &&
+        s.z >= dep.thresholdZ - dep.runwayLengthM - 25 &&
+        Math.abs(s.x) <= dep.runwayWidthM / 2 + 2.5
+      : false;
+    s.onDepartureRunway = onDepRunway;
+    s.onRunway = onDestRunway || onDepRunway;
+
     s.onTargetBox =
       distDownRunway >= sc.targetBoxStartM &&
       distDownRunway <= sc.targetBoxStartM + sc.targetBoxLengthM &&
       Math.abs(s.x) <= sc.runwayWidthM / 2;
 
-    // Gear Warning horn when low & gear not down/locked
-    s.gearWarning = !s.onGround && !s.gearLockedDown && s.aglFt < 420 && s.distanceToThresholdM < 2100;
+    // Mark departure complete once airborne past Nagpur airport
+    if (sc.isRoute && !s.hasDeparted && (s.aglFt > 95 || s.z < (dep?.thresholdZ ?? 46000) - 3200)) {
+      s.hasDeparted = true;
+    }
+
+    // Active Waypoint tracking, Flight Phase, Route Progress & ETA
+    if (sc.isRoute && sc.waypoints && sc.waypoints.length > 0) {
+      const startZ = sc.startDistanceM;
+      s.routeProgress = clamp((startZ - s.z) / startZ, 0, 1);
+      const speedRefMps = s.groundSpeedKt < 45 ? 127 : Math.max(70, s.groundSpeedKt * KT_TO_MPS);
+      s.etaSec = s.onGround && s.hasDeparted && s.groundSpeedKt < 5
+        ? 0
+        : Math.max(0, Math.round(s.distanceToThresholdM / speedRefMps));
+
+      // Advance active waypoint when passing within 1.4 km or behind it
+      let wpIdx = s.activeWaypointIndex;
+      while (wpIdx < sc.waypoints.length - 1) {
+        const w = sc.waypoints[wpIdx];
+        const wDist = Math.hypot(w.x - s.x, w.z - s.z);
+        if (wDist < 1400 || s.z < w.z - 250) {
+          wpIdx++;
+          s.activeWaypointIndex = wpIdx;
+          const next = sc.waypoints[wpIdx];
+          s.routeToast =
+            next.code === 'GHT'
+              ? 'Approaching Western Ghats Ridge'
+              : next.code === 'PNV'
+              ? 'Top of Descent — Descend to 1,100 ft'
+              : next.code === 'BOM'
+              ? 'Mumbai Final — Gear Down & Flaps LDG!'
+              : `Waypoint ${w.code} cleared → ${next.code}`;
+        } else {
+          break;
+        }
+      }
+      const curWp = sc.waypoints[s.activeWaypointIndex];
+      s.activeWaypointCode = curWp.code;
+      s.activeWaypointName = curWp.name;
+      s.activeWaypointDistM = Math.hypot(curWp.x - s.x, curWp.z - s.z);
+      s.activeWaypointAltFt = curWp.targetAltFt;
+
+      // Update phase label
+      if (!s.hasDeparted) {
+        s.flightPhase = 'TAKEOFF';
+        if (s.iasKt > 120 && s.onGround) s.routeToast = 'Rotate! Pull back smoothly (S / ↓)';
+      } else if (s.hasTouchedDown) {
+        s.flightPhase = 'ROLLOUT';
+      } else if (s.distanceToThresholdM < 5500) {
+        s.flightPhase = 'APPROACH';
+      } else if (s.z < 12000) {
+        s.flightPhase = 'DESCENT';
+      } else if (s.aglFt < 2400) {
+        s.flightPhase = 'CLIMB';
+        if (!s.gearLockedDown && s.flapsDetent > 0 && s.iasKt > 155) {
+          s.routeToast = s.autopilotActive
+            ? 'Flaps UP (V) for fast cruise!'
+            : 'Flaps UP (V) for fast cruise — try AP (X)!';
+        }
+      } else {
+        s.flightPhase = 'CRUISE';
+      }
+    } else {
+      s.flightPhase = s.hasTouchedDown ? 'ROLLOUT' : 'APPROACH';
+    }
+
+    // Compass heading readout (runway oriented toward West 270°)
+    s.headingDeg = ((270 - s.yaw * RAD_TO_DEG) % 360 + 360) % 360;
+
+    // Gear Warning horn ONLY on destination approach (never during Nagpur takeoff!)
+    s.gearWarning =
+      s.hasDeparted &&
+      !s.onGround &&
+      !s.gearLockedDown &&
+      s.aglFt < 420 &&
+      s.distanceToThresholdM < 2300;
 
     // Smooth oleo compression recovery
     s.oleoCompressionMain = moveToward(s.oleoCompressionMain, s.mainGearOnGround ? 0.32 : 0, 2.5 * dt);
@@ -599,6 +785,14 @@ export class FlightPhysics {
       const wasAirborne = !s.onGround;
 
       if (wasAirborne) {
+        // Ignore rolling/settling on Nagpur departure runway before departing!
+        if (sc.isRoute && !s.hasDeparted && onDepRunway) {
+          s.vy = 0;
+          s.onGround = true;
+          s.y = GEAR_BOTTOM_OFFSET_M - 0.12;
+          return { telemetry: this.getTelemetry() };
+        }
+
         // Check fatal crash conditions
         const maxSafeFpm = isArcade ? 820 : 620;
         const maxSafeBank = isArcade ? 26 : 16;
@@ -619,11 +813,15 @@ export class FlightPhysics {
           this.triggerCrash(`Hard landing gear collapse (${Math.round(impactRateFpm)} fpm)!`);
           return { telemetry: this.getTelemetry(), event: 'crash', impactFpm: impactRateFpm };
         }
-        if (Math.abs(s.x) > sc.runwayWidthM / 2 + 22) {
+        if (!sc.isRoute && Math.abs(s.x) > sc.runwayWidthM / 2 + 22) {
           this.triggerCrash('Landed off the runway in rough terrain!');
           return { telemetry: this.getTelemetry(), event: 'crash', impactFpm: impactRateFpm };
         }
-        if (distDownRunway < -35) {
+        if (sc.isRoute && !onDestRunway && Math.abs(s.x) > sc.runwayWidthM / 2 + 30) {
+          this.triggerCrash('Landed off the runway in rough terrain!');
+          return { telemetry: this.getTelemetry(), event: 'crash', impactFpm: impactRateFpm };
+        }
+        if (distDownRunway < -35 && (!sc.isRoute || s.distanceToThresholdM < 1200)) {
           this.triggerCrash('Touched down short of the runway threshold!');
           return { telemetry: this.getTelemetry(), event: 'crash', impactFpm: impactRateFpm };
         }
@@ -679,12 +877,12 @@ export class FlightPhysics {
         s.oleoCompressionNose = clamp(s.wheelBrakeIntensity * 0.55 + 0.22, 0.2, 0.9);
       }
 
-      // Check runway overrun / veer-off crash during rollout
-      if (s.onGround && distDownRunway > sc.runwayLengthM + 95 && s.groundSpeedKt > 22) {
+      // Check runway overrun / veer-off crash during destination rollout
+      if (s.onGround && s.hasDeparted && distDownRunway > sc.runwayLengthM + 95 && s.groundSpeedKt > 22) {
         this.triggerCrash('Overran the end of the runway!');
         return { telemetry: this.getTelemetry(), event: 'crash' };
       }
-      if (s.onGround && Math.abs(s.x) > sc.runwayWidthM / 2 + 28 && s.groundSpeedKt > 35) {
+      if (s.onGround && s.hasDeparted && s.hasTouchedDown && Math.abs(s.x) > sc.runwayWidthM / 2 + 28 && s.groundSpeedKt > 35) {
         this.triggerCrash('Veered off the runway into terrain!');
         return { telemetry: this.getTelemetry(), event: 'crash' };
       }
@@ -702,10 +900,10 @@ export class FlightPhysics {
     const locAngleDeg = Math.atan2(s.x, Math.max(80, s.z + sc.runwayLengthM * 0.5)) * RAD_TO_DEG;
     s.localizerDevDots = clamp(locAngleDeg / 1.25, -2, 2);
 
-    // 12. Stop Detection (Full stop on runway after touchdown)
-    if (s.hasTouchedDown && s.onGround && s.groundSpeedKt < 3.5) {
+    // 12. Stop Detection (Full stop on destination runway after touchdown)
+    if (s.hasDeparted && s.hasTouchedDown && s.onGround && s.groundSpeedKt < 2.2) {
       s.stopTimer += dt;
-      if (s.stopTimer >= 1.05) {
+      if (s.stopTimer >= 1.8) {
         this.stoppedTriggered = true;
         event = 'stopped';
       }

@@ -30,6 +30,8 @@ export interface HudCallbacks {
   onSetBrakes: (down: boolean) => void;
   onSetThrottle: (val: number) => void;
   onJoystickMove: (roll: number, pitch: number) => void;
+  onToggleAutopilot: () => void;
+  onCycleSimSpeed: () => void;
 }
 
 export class GameHUD {
@@ -45,6 +47,7 @@ export class GameHUD {
   private showTouchHud = false;
   private invertPitch = false;
   private muted = false;
+  private simSpeed = 1;
   private lastScore: ScoreBreakdown | null = null;
   private lastTouchdownBanner = '';
   private touchdownBannerTimer = 0;
@@ -73,6 +76,14 @@ export class GameHUD {
   private elViewBtn?: HTMLElement;
   private elMuteBtn?: HTMLElement;
   private elChallengeTitle?: HTMLElement;
+  private elRoutePhase?: HTMLElement;
+  private elRouteWp?: HTMLElement;
+  private elRouteEta?: HTMLElement;
+  private elRouteFuel?: HTMLElement;
+  private elRouteFill?: HTMLElement;
+  private elRouteToast?: HTMLElement;
+  private elApBtn?: HTMLElement;
+  private elSpeedBtn?: HTMLElement;
 
   constructor(root: HTMLElement, scenarios: Scenario[], initialScenario: Scenario, cb: HudCallbacks) {
     this.root = root;
@@ -95,6 +106,7 @@ export class GameHUD {
     showTouchHud: boolean;
     invertPitch: boolean;
     muted: boolean;
+    simSpeed?: number;
     score?: ScoreBreakdown | null;
     lastTelemetry?: FlightTelemetry;
   }): void {
@@ -115,6 +127,7 @@ export class GameHUD {
     this.showTouchHud = opts.showTouchHud;
     this.invertPitch = opts.invertPitch;
     this.muted = opts.muted;
+    if (opts.simSpeed !== undefined) this.simSpeed = opts.simSpeed;
     if (opts.score !== undefined) this.lastScore = opts.score;
 
     if (phaseChanged || scenarioChanged || optsChanged) {
@@ -122,8 +135,9 @@ export class GameHUD {
         this.introBannerShownForRun = false;
       }
       this.renderOverlay(opts.lastTelemetry);
-    } else if (this.elMuteBtn) {
-      this.elMuteBtn.textContent = this.muted ? '🔇' : '🔊';
+    } else {
+      if (this.elMuteBtn) this.elMuteBtn.textContent = this.muted ? '🔇' : '🔊';
+      if (this.elSpeedBtn) this.elSpeedBtn.textContent = `${this.simSpeed}×`;
     }
   }
 
@@ -168,12 +182,12 @@ export class GameHUD {
             ${this.scenarios
               .map(
                 (s) => `
-              <button class="scenario-card ${s.id === sc.id ? 'active' : ''}" data-sc="${s.id}">
+              <button class="scenario-card ${s.isRoute ? 'featured' : ''} ${s.id === sc.id ? 'active' : ''}" data-sc="${s.id}">
                 <div class="sc-head">
-                  <span>${s.name}</span>
+                  <span>${s.isRoute ? '✈ ' : ''}${s.name}</span>
                   <span class="sc-tag">${s.runwayLabel}</span>
                 </div>
-                <div class="sc-meta">${s.weatherLabel} · Wind ${s.windSpeedKt} kt · ${s.challengeTitle}</div>
+                <div class="sc-meta">${s.weatherLabel} · Wind ${s.windSpeedKt} kt · ${s.challengeTitle}${s.isRoute ? ' · 6:00 Flight' : ''}</div>
               </button>
             `
               )
@@ -293,6 +307,29 @@ export class GameHUD {
 
       <div class="challenge-strip">${sc.challengeDescription}</div>
 
+      ${
+        sc.isRoute
+          ? `
+        <div class="route-bar glass-pill interactive">
+          <div class="route-top">
+            <span class="route-phase" id="route-phase">TAKEOFF</span>
+            <span class="route-wp" id="route-wp">WP WRD · 3200 ft</span>
+            <span class="route-eta" id="route-eta">ETA 6:00</span>
+            <span class="route-fuel" id="route-fuel">FUEL 100%</span>
+            <button class="route-mini-btn" id="btn-ap" title="Autopilot LNAV/ALT Hold (X)">AP</button>
+            <button class="route-mini-btn" id="btn-simspeed" title="Time Speed (T)">${this.simSpeed}×</button>
+          </div>
+          <div class="route-track-row">
+            <span class="route-code">NAG</span>
+            <div class="route-track"><div class="route-fill" id="route-fill" style="width:0%"></div></div>
+            <span class="route-code">BOM</span>
+          </div>
+          <div class="route-toast" id="route-toast">Full throttle — Rotate at 130 kt!</div>
+        </div>
+      `
+          : ''
+      }
+
       <div class="banner-center">
         ${!this.introBannerShownForRun ? `<div class="challenge-big" id="challenge-big">${sc.challengeTitle}</div>` : ''}
         <div id="alert-area"></div>
@@ -376,6 +413,14 @@ export class GameHUD {
     this.elViewBtn = this.root.querySelector('#btn-view') as HTMLElement;
     this.elMuteBtn = this.root.querySelector('#btn-mute') as HTMLElement;
     this.elChallengeTitle = this.root.querySelector('#challenge-big') as HTMLElement;
+    this.elRoutePhase = this.root.querySelector('#route-phase') as HTMLElement;
+    this.elRouteWp = this.root.querySelector('#route-wp') as HTMLElement;
+    this.elRouteEta = this.root.querySelector('#route-eta') as HTMLElement;
+    this.elRouteFuel = this.root.querySelector('#route-fuel') as HTMLElement;
+    this.elRouteFill = this.root.querySelector('#route-fill') as HTMLElement;
+    this.elRouteToast = this.root.querySelector('#route-toast') as HTMLElement;
+    this.elApBtn = this.root.querySelector('#btn-ap') as HTMLElement;
+    this.elSpeedBtn = this.root.querySelector('#btn-simspeed') as HTMLElement;
     this.introBannerShownForRun = true;
 
     for (let i = 0; i < 4; i++) {
@@ -404,6 +449,8 @@ export class GameHUD {
     this.root.querySelector('#btn-pause')?.addEventListener('click', () => this.cb.onTogglePause());
     this.root.querySelector('#btn-gear')?.addEventListener('click', () => this.cb.onToggleGear());
     this.root.querySelector('#btn-airbrake')?.addEventListener('click', () => this.cb.onToggleAirbrake());
+    this.root.querySelector('#btn-ap')?.addEventListener('click', () => this.cb.onToggleAutopilot());
+    this.root.querySelector('#btn-simspeed')?.addEventListener('click', () => this.cb.onCycleSimSpeed());
 
     // Multi-touch safe holdable Brake Buttons (tracks exact pointerId so other thumbs never release brakes!)
     const activeBrakePointers = new Set<number>();
@@ -666,6 +713,37 @@ export class GameHUD {
     if (this.elAoa) {
       this.elAoa.textContent = `${t.aoaDeg.toFixed(1)}° · ${t.gForce.toFixed(1)}G`;
       this.elAoa.className = 'stat-val' + (t.stallWarning ? ' bad' : '');
+    }
+
+    // Update Nagpur→Mumbai Route HUD bar
+    if (this.activeScenario.isRoute) {
+      if (this.elRoutePhase) this.elRoutePhase.textContent = t.flightPhase;
+      if (this.elRouteWp) {
+        const dKm = (t.activeWaypointDistM / 1000).toFixed(1);
+        this.elRouteWp.textContent = `${t.activeWaypointCode} · ${dKm}km · ${t.activeWaypointAltFt}ft`;
+      }
+      if (this.elRouteEta) {
+        const m = Math.floor(t.etaSec / 60);
+        const s = String(t.etaSec % 60).padStart(2, '0');
+        this.elRouteEta.textContent = `ETA ${m}:${s}`;
+      }
+      if (this.elRouteFuel) {
+        this.elRouteFuel.textContent = `FUEL ${Math.round(t.fuelPct)}%`;
+        this.elRouteFuel.className = 'route-fuel' + (t.fuelPct < 20 ? ' low' : '');
+      }
+      if (this.elRouteFill) {
+        this.elRouteFill.style.width = `${Math.round(t.routeProgress * 100)}%`;
+      }
+      if (this.elRouteToast) {
+        this.elRouteToast.textContent = t.routeToast || '';
+      }
+      if (this.elApBtn) {
+        this.elApBtn.classList.toggle('active', t.autopilotActive);
+        this.elApBtn.textContent = t.autopilotActive ? 'AP ON' : 'AP';
+      }
+      if (this.elSpeedBtn) {
+        this.elSpeedBtn.textContent = `${this.simSpeed}×`;
+      }
     }
 
     // PAPI 4-light HUD mirror

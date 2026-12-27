@@ -621,8 +621,9 @@ export class AircraftModel {
     const gp = t.gearProgress; // 0 = retracted, 1 = fully down & locked
     const gearAngle = (1 - gp) * (Math.PI * 0.54);
 
-    // Nose gear swings forward/aft up into belly
+    // Nose gear swings forward/aft up into belly + visibly steers left/right on ground!
     this.noseGearPivot.rotation.x = -gearAngle;
+    this.noseGearPivot.rotation.y = (t.noseSteerDeg * Math.PI) / 180;
     this.noseGearPivot.visible = gp > 0.04;
     this.noseOleoGroup.position.y = t.oleoCompressionNose * 0.34;
 

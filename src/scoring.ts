@@ -84,7 +84,9 @@ export function calculateLandingScore(t: FlightTelemetry, sc: Scenario): ScoreBr
 
   // 5. Scenario Challenge Objective (max 200)
   let challengePassed = false;
-  if (sc.id === 'pyg-20') {
+  if (sc.id === 'nag-bom-route') {
+    challengePassed = t.touchdownGearDown && fpm <= sc.maxButterFpm && clErr <= sc.maxCenterlineM;
+  } else if (sc.id === 'pyg-20') {
     challengePassed =
       t.touchdownGearDown &&
       fpm <= sc.maxButterFpm &&
