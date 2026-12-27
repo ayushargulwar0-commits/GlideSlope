@@ -1,0 +1,9 @@
+{
+  "name": "GlideSlope · 3D Landing Simulator",
+  "short_name": "GlideSlope",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#0b1416",
+  "theme_color": "#0b1416",
+  "start_url": "./"
+}
