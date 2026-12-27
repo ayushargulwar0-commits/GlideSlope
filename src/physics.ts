@@ -212,7 +212,7 @@ export class FlightPhysics {
       activeWaypointDistM: firstWp ? Math.hypot(firstWp.x - sc.startOffsetM, firstWp.z - sc.startDistanceM) : sc.startDistanceM,
       activeWaypointAltFt: firstWp?.targetAltFt ?? 0,
       headingDeg: 270,
-      routeToast: isRoute ? 'Full throttle — Rotate at 130 kt!' : '',
+      routeToast: isRoute ? 'Full throttle — Rotate at 180 kt!' : '',
       onDepartureRunway: isRoute,
       noseSteerDeg: 0,
     };
@@ -428,10 +428,10 @@ export class FlightPhysics {
       this.rollRate = 0;
       s.roll = moveToward(s.roll, 0, 22 * DEG * dt);
 
-      // Takeoff Rotation / Nose drop
-      const canRotate = s.iasKt >= 98 && pitchIn > 0.12;
+      // Takeoff Rotation / Nose drop (smooth Vr rotation leading to 180 kt liftoff)
+      const canRotate = s.iasKt >= 165 && pitchIn > 0.12;
       const elevatorLift = canRotate
-        ? pitchIn * 12.5 * DEG * clamp((s.iasKt - 95) / 42, 0.25, 1)
+        ? pitchIn * 12.5 * DEG * clamp((s.iasKt - 160) / 25, 0.25, 1)
         : 0;
 
       if (canRotate) {
@@ -623,9 +623,10 @@ export class FlightPhysics {
         fz -= gDirZ * decelForce;
       }
 
-      // On ground vertical clamp handled after velocity integration
-      if (fy < 0 && s.gearLockedDown) {
+      // Keep wheels planted on the runway until reaching 180 kt takeoff speed (prevents premature float)
+      if (s.gearLockedDown && (fy < 0 || s.iasKt < 180)) {
         fy = 0;
+        s.vy = 0;
       }
     }
 
@@ -662,10 +663,10 @@ export class FlightPhysics {
     s.aglFt = s.aglM * M_TO_FT;
     s.verticalSpeedFpm = s.vy * MPS_TO_FPM;
 
-    // Check for clean liftoff from ground on Takeoff or Go-Around!
-    if (s.onGround && liftN > WEIGHT_N * 1.02 && s.iasKt >= 112 && s.pitch >= 3.5 * DEG) {
+    // Check for clean liftoff from ground on Takeoff or Go-Around at >= 180 kt!
+    if (s.onGround && s.iasKt >= 180 && (liftN > WEIGHT_N * 0.95 || s.pitch >= 4.0 * DEG) && s.pitch >= 2.5 * DEG) {
       s.onGround = false;
-      s.vy = Math.max(s.vy, 1.8);
+      s.vy = Math.max(s.vy, 2.2);
       if (sc.isRoute && !s.hasDeparted) {
         s.routeToast = 'Positive climb — Retract gear (G)!';
       }
@@ -740,7 +741,7 @@ export class FlightPhysics {
       // Update phase label
       if (!s.hasDeparted) {
         s.flightPhase = 'TAKEOFF';
-        if (s.iasKt > 120 && s.onGround) s.routeToast = 'Rotate! Pull back smoothly (S / ↓)';
+        if (s.iasKt >= 170 && s.onGround) s.routeToast = '180 kt — Rotate! Pull back smoothly';
       } else if (s.hasTouchedDown) {
         s.flightPhase = 'ROLLOUT';
       } else if (s.distanceToThresholdM < 5500) {

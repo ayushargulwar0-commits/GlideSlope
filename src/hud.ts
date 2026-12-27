@@ -600,7 +600,7 @@ export class GameHUD {
             <div class="route-track"><div class="route-fill" id="route-fill" style="width:0%"></div></div>
             <span class="route-code">BOM</span>
           </div>
-          <div class="route-toast" id="route-toast">Full throttle — Rotate at 130 kt!</div>
+          <div class="route-toast" id="route-toast">Full throttle — Rotate at 180 kt!</div>
         </div>
       `
           : ''
